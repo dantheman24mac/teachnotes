@@ -90,7 +90,7 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
                   <p className="autosave-note">Saved to this device immediately. Syncs when online.</p>
                 </div>}
               </div>
-              <Link prefetch={false} href={`/lessons/${lesson.id}`} className="agenda-link" aria-label={`Open ${lesson.studentName} lesson`}><ChevronRight /></Link>
+              <Link href={`/lessons/${lesson.id}`} className="agenda-link" aria-label={`Open ${lesson.studentName} lesson`}><ChevronRight /></Link>
             </article>
           ))}
         </div>
