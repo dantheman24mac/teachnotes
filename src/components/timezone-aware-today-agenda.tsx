@@ -2,15 +2,16 @@
 
 import { Check, ChevronRight, Clock3, FileText, MoreHorizontal, UserRoundCheck, UserRoundX } from "lucide-react";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { cacheLessons, getCachedLessons, queueLessonPatch } from "@/lib/offline";
-import { formatZar, STATUS_LABELS } from "@/lib/domain";
+import { formatZar, STATUS_LABELS, isBillable } from "@/lib/domain";
 import { formatInWorkspaceTime, getWorkspaceDateKey } from "@/lib/timezone";
 import type { Lesson, LessonStatus } from "@/lib/types";
 import { StatusChip } from "./status-chip";
 import { useOffline } from "./offline-provider";
 
 const statuses: LessonStatus[] = ["attended", "no_show", "canceled_rescheduled"];
+const inlineStatuses: LessonStatus[] = ["attended", "no_show"];
 
 type Props = {
   initialLessons: Lesson[];
@@ -30,6 +31,7 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
   const [lessons, setLessons] = useState(initialLessons);
   const [editing, setEditing] = useState<string | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [savedNotes, setSavedNotes] = useState<Record<string, boolean>>({});
   const { online, ready, syncNow, userId } = useOffline();
 
   const loadCachedLessons = useCallback(async () => {
@@ -57,9 +59,31 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
   }
 
   async function saveNote(lesson: Lesson, notes: string) {
+    if (notes === lesson.notes) return;
     await updateLesson(lesson, { notes });
     setNoteDrafts((current) => current[lesson.id] === notes ? Object.fromEntries(Object.entries(current).filter(([id]) => id !== lesson.id)) : current);
+    setSavedNotes((current) => ({ ...current, [lesson.id]: true }));
+    window.setTimeout(() => setSavedNotes((current) => ({ ...current, [lesson.id]: false })), 1800);
   }
+
+  // Headline counts are month-wide server values; adjust them by how today's
+  // lessons have changed locally since the server snapshot (initialLessons).
+  const baselineById = useMemo(() => new Map(initialLessons.map((lesson) => [lesson.id, lesson])), [initialLessons]);
+  let completedDelta = 0;
+  let billableDelta = 0;
+  let earningsDeltaCents = 0;
+  for (const lesson of lessons) {
+    const baseline = baselineById.get(lesson.id);
+    if (!baseline) continue;
+    completedDelta += (lesson.status === "attended" ? 1 : 0) - (baseline.status === "attended" ? 1 : 0);
+    const billable = isBillable(lesson.status, lesson.billingOverride);
+    const baselineBillable = isBillable(baseline.status, baseline.billingOverride);
+    billableDelta += (billable ? 1 : 0) - (baselineBillable ? 1 : 0);
+    earningsDeltaCents += (billable ? lesson.rateCents : 0) - (baselineBillable ? baseline.rateCents : 0);
+  }
+  const displayedCompletedCount = completedCount + completedDelta;
+  const displayedBillableCount = billableCount + billableDelta;
+  const displayedMonthEarnings = monthEarnings + earningsDeltaCents;
 
   return (
     <>
@@ -68,31 +92,40 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
         <Link href="/calendar" className="button-secondary"><Clock3 size={17} /> View calendar</Link>
       </div>
       <section className="metric-grid" aria-label="Month overview">
-        <article className="metric-card metric-featured"><span>Month-to-date</span><strong>{formatZar(monthEarnings)}</strong><small>{billableCount} billable lessons</small></article>
-        <article className="metric-card"><span>Completed</span><strong>{completedCount}</strong><small>lessons this month</small></article>
+        <article className="metric-card metric-featured"><span>Month-to-date</span><strong>{formatZar(displayedMonthEarnings)}</strong><small>{displayedBillableCount} billable lessons</small></article>
+        <article className="metric-card"><span>Completed</span><strong>{displayedCompletedCount}</strong><small>lessons this month</small></article>
         <article className="metric-card"><span>Today</span><strong>{lessons.length}</strong><small>{lessons.filter((lesson) => lesson.status === "scheduled").length} still to record</small></article>
       </section>
       <section className="section-block">
         <div className="section-heading"><div><h2>Lessons</h2><p>Record the essentials while the lesson is fresh.</p></div><span className="date-chip">{lessons.length} today</span></div>
         <div className="agenda-list">
           {lessons.length === 0 && <div className="empty-state"><UserRoundCheck size={28} /><h3>No lessons today</h3><p>Your cached lessons will still appear here when you are offline.</p></div>}
-          {lessons.map((lesson) => (
+          {lessons.map((lesson) => {
+            const noteDraft = noteDrafts[lesson.id] ?? lesson.notes;
+            return (
             <article className="agenda-card" key={lesson.id}>
               <div className="time-block"><strong>{formatInWorkspaceTime(lesson.startsAt, timezone, { hour: "2-digit", minute: "2-digit" })}</strong><span>{lesson.durationMinutes} min</span></div>
               <div className="agenda-main">
                 <div className="agenda-top"><div><h3>{lesson.studentName}</h3><div className="lesson-meta"><StatusChip status={lesson.status} /><span>{formatZar(lesson.rateCents)}</span></div></div><button className="icon-button" type="button" onClick={() => setEditing(editing === lesson.id ? null : lesson.id)} aria-label={`Quick edit ${lesson.studentName}`}><MoreHorizontal /></button></div>
                 <p className="lesson-note"><FileText size={15} />{lesson.notes || "No lesson note yet."}</p>
+                <div className="status-buttons agenda-actions" role="group" aria-label={`Attendance for ${lesson.studentName}`}>
+                  {inlineStatuses.map((status) => <button type="button" aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""} key={status} onClick={() => void updateLesson(lesson, { status })}>{status === "attended" ? <Check /> : <UserRoundX />}{STATUS_LABELS[status]}</button>)}
+                </div>
                 {editing === lesson.id && <div className="quick-editor">
                   <div className="status-buttons" role="group" aria-label="Attendance status">
-                    {statuses.map((status) => <button type="button" className={lesson.status === status ? "selected" : ""} key={status} onClick={() => void updateLesson(lesson, { status })}>{status === "attended" ? <Check /> : status === "no_show" ? <UserRoundX /> : <Clock3 />}{STATUS_LABELS[status]}</button>)}
+                    {statuses.map((status) => <button type="button" aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""} key={status} onClick={() => void updateLesson(lesson, { status })}>{status === "attended" ? <Check /> : status === "no_show" ? <UserRoundX /> : <Clock3 />}{STATUS_LABELS[status]}</button>)}
                   </div>
-                  <label>Lesson note<textarea value={noteDrafts[lesson.id] ?? lesson.notes} onChange={(event) => setNoteDrafts((current) => ({ ...current, [lesson.id]: event.target.value }))} onBlur={(event) => void saveNote(lesson, event.target.value)} placeholder="What did you cover? What comes next?" /></label>
-                  <p className="autosave-note">Saved to this device immediately. Syncs when online.</p>
+                  <label>Lesson note<textarea value={noteDraft} onChange={(event) => { setNoteDrafts((current) => ({ ...current, [lesson.id]: event.target.value })); setSavedNotes((current) => ({ ...current, [lesson.id]: false })); }} placeholder="What did you cover? What comes next?" /></label>
+                  <div className="note-save-row">
+                    <button type="button" className="button-secondary" disabled={noteDraft === lesson.notes} onClick={() => void saveNote(lesson, noteDraft)}>Save note</button>
+                    <p className="autosave-note" role="status" aria-live="polite">{savedNotes[lesson.id] ? "Saved" : "Saves to this device. Syncs when online."}</p>
+                  </div>
                 </div>}
               </div>
               <Link prefetch={false} href={`/lessons/${lesson.id}`} className="agenda-link" aria-label={`Open ${lesson.studentName} lesson`}><ChevronRight /></Link>
             </article>
-          ))}
+            );
+          })}
         </div>
       </section>
     </>
