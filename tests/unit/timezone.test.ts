@@ -6,6 +6,7 @@ import {
   getWorkspaceDayBounds,
   getWorkspaceInvoicePeriod,
   getWorkspaceMonthBounds,
+  invoiceMonthFromParam,
 } from "@/lib/timezone";
 
 const timezone = "Africa/Johannesburg";
@@ -53,6 +54,16 @@ describe("workspace timezone helpers", () => {
       if (originalTimezone === undefined) delete process.env.TZ;
       else process.env.TZ = originalTimezone;
     }
+  });
+
+  it("falls back instead of trusting invalid invoice month params", () => {
+    expect(invoiceMonthFromParam("2026-08", "2026-12")).toBe("2026-08");
+    expect(invoiceMonthFromParam(undefined, "2026-12")).toBe("2026-12");
+    expect(invoiceMonthFromParam("", "2026-12")).toBe("2026-12");
+    expect(invoiceMonthFromParam("2026-13", "2026-12")).toBe("2026-12");
+    expect(invoiceMonthFromParam("2026-00", "2026-12")).toBe("2026-12");
+    expect(invoiceMonthFromParam("garbage", "2026-12")).toBe("2026-12");
+    expect(invoiceMonthFromParam("2026-08-15", "2026-12")).toBe("2026-12");
   });
 
   it("supports UTC workspaces without changing the period contract", () => {
