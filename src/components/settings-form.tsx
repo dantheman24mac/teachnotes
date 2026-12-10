@@ -30,7 +30,7 @@ export function SettingsForm({ settings }: { settings: BusinessSettings }) {
         <label>Address<textarea name="defaultPayerAddress" rows={3} maxLength={2000} defaultValue={settings.defaultPayerAddress} /></label>
         <div className="form-split">
           <label>Payment terms (days)<input name="paymentTermsDays" type="number" min="0" max="365" step="1" defaultValue={settings.paymentTermsDays} /></label>
-          <label>Invoice prefix<input name="invoicePrefix" pattern="[A-Za-z0-9-]+" defaultValue={settings.invoicePrefix} /></label>
+          <label>Invoice prefix<input name="invoicePrefix" pattern="[A-Za-z0-9\-]+" defaultValue={settings.invoicePrefix} /></label>
         </div>
         <label>Timezone<select name="timezone" defaultValue={settings.timezone}><option value="Africa/Johannesburg">Africa/Johannesburg</option><option value="Africa/Harare">Africa/Harare</option><option value="UTC">UTC</option></select></label>
       </div>
