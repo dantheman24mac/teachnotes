@@ -57,6 +57,24 @@ describe("LessonEditor", () => {
     await waitFor(() => expect(offlineMocks.queueLessonPatch).toHaveBeenCalledTimes(2));
     expect(offlineMocks.queueLessonPatch).toHaveBeenNthCalledWith(2, "test-user", expect.objectContaining({ notes: "Second draft" }), { notes: "Second draft" });
   });
+
+  it("shows a persistent error and keeps the draft dirty when device storage fails", async () => {
+    offlineMocks.queueLessonPatch.mockRejectedValueOnce(new Error("IndexedDB unavailable"));
+    offlineMocks.queueLessonPatch.mockResolvedValueOnce({ ...initialLesson, notes: "Draft note" });
+    render(<LessonEditor initialLesson={initialLesson} />);
+    const notes = screen.getByRole("textbox", { name: "Lesson notes" });
+
+    fireEvent.change(notes, { target: { value: "Draft note" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save lesson" }));
+
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not save to this device");
+    expect((notes as HTMLTextAreaElement).value).toBe("Draft note");
+
+    fireEvent.click(screen.getByRole("button", { name: "Save lesson" }));
+    await waitFor(() => expect(offlineMocks.queueLessonPatch).toHaveBeenCalledTimes(2));
+    expect(offlineMocks.queueLessonPatch).toHaveBeenNthCalledWith(2, "test-user", expect.objectContaining({ notes: "Draft note" }), { notes: "Draft note" });
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  });
 });
 
 describe("visibleTodayLessons", () => {
@@ -66,5 +84,14 @@ describe("visibleTodayLessons", () => {
 
     expect(visibleTodayLessons(cached, [initialLesson], true, "UTC", now)).toEqual([initialLesson]);
     expect(visibleTodayLessons(cached, [initialLesson], false, "UTC", now)).toEqual(cached);
+  });
+
+  it("sorts visible lessons by start time then id", () => {
+    const now = new Date("2026-09-07T12:00:00.000Z");
+    const late = { ...initialLesson, id: "33333333-3333-4333-8333-333333333333", startsAt: "2026-09-07T12:00:00.000Z" };
+    const earlyB = { ...initialLesson, id: "22222222-2222-4222-8222-222222222222", startsAt: "2026-09-07T10:00:00.000Z" };
+    const earlyA = { ...initialLesson, startsAt: "2026-09-07T10:00:00.000Z" };
+
+    expect(visibleTodayLessons([late, earlyB, earlyA], [], false, "UTC", now).map((lesson) => lesson.id)).toEqual([earlyA.id, earlyB.id, late.id]);
   });
 });

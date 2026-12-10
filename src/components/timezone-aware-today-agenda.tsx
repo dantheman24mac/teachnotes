@@ -23,13 +23,16 @@ type Props = {
 export function visibleTodayLessons(cached: Lesson[], initialLessons: Lesson[], online: boolean, timezone: string, now = new Date()) {
   const today = getWorkspaceDateKey(now, timezone);
   const onlineLessonIds = new Set(initialLessons.map((lesson) => lesson.id));
-  return cached.filter((lesson) => getWorkspaceDateKey(lesson.startsAt, timezone) === today && (!online || onlineLessonIds.has(lesson.id)));
+  return cached
+    .filter((lesson) => getWorkspaceDateKey(lesson.startsAt, timezone) === today && (!online || onlineLessonIds.has(lesson.id)))
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
 }
 
 export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, completedCount, billableCount, timezone }: Props) {
   const [lessons, setLessons] = useState(initialLessons);
   const [editing, setEditing] = useState<string | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [saveError, setSaveError] = useState("");
   const { online, ready, syncNow, userId } = useOffline();
 
   const loadCachedLessons = useCallback(async () => {
@@ -50,14 +53,23 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
   }, [loadCachedLessons, ready]);
 
   async function updateLesson(lesson: Lesson, patch: Partial<Pick<Lesson, "status" | "notes" | "billingOverride">>) {
-    if (!ready) return;
-    const updated = await queueLessonPatch(userId, lesson, patch);
+    if (!ready) return false;
+    let updated: Lesson;
+    try {
+      updated = await queueLessonPatch(userId, lesson, patch);
+    } catch {
+      // Leave the lesson and any note draft untouched so the edit can be retried.
+      setSaveError("Could not save to this device. Your changes are still here — try again.");
+      return false;
+    }
+    setSaveError("");
     setLessons((current) => current.map((item) => item.id === lesson.id ? updated : item));
     if (online) void syncNow();
+    return true;
   }
 
   async function saveNote(lesson: Lesson, notes: string) {
-    await updateLesson(lesson, { notes });
+    if (!(await updateLesson(lesson, { notes }))) return;
     setNoteDrafts((current) => current[lesson.id] === notes ? Object.fromEntries(Object.entries(current).filter(([id]) => id !== lesson.id)) : current);
   }
 
@@ -74,6 +86,7 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
       </section>
       <section className="section-block">
         <div className="section-heading"><div><h2>Lessons</h2><p>Record the essentials while the lesson is fresh.</p></div><span className="date-chip">{lessons.length} today</span></div>
+        {saveError && <p className="form-error" role="alert">{saveError}</p>}
         <div className="agenda-list">
           {lessons.length === 0 && <div className="empty-state"><UserRoundCheck size={28} /><h3>No lessons today</h3><p>Your cached lessons will still appear here when you are offline.</p></div>}
           {lessons.map((lesson) => (
@@ -90,7 +103,7 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
                   <p className="autosave-note">Saved to this device immediately. Syncs when online.</p>
                 </div>}
               </div>
-              <Link prefetch={false} href={`/lessons/${lesson.id}`} className="agenda-link" aria-label={`Open ${lesson.studentName} lesson`}><ChevronRight /></Link>
+              <Link href={`/lessons/${lesson.id}`} className="agenda-link" aria-label={`Open ${lesson.studentName} lesson`}><ChevronRight /></Link>
             </article>
           ))}
         </div>

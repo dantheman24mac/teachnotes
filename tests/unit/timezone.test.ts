@@ -55,6 +55,18 @@ describe("workspace timezone helpers", () => {
     }
   });
 
+  it("rejects months outside 01-12 and malformed month strings", () => {
+    expect(() => getWorkspaceMonthBounds("2026-00", timezone)).toThrow("Use a month in YYYY-MM format");
+    expect(() => getWorkspaceMonthBounds("2026-13", timezone)).toThrow("Use a month in YYYY-MM format");
+    expect(() => getWorkspaceInvoicePeriod("2026-00", timezone)).toThrow("Use a month in YYYY-MM format");
+    expect(() => getWorkspaceInvoicePeriod("2026-13", timezone)).toThrow("Use a month in YYYY-MM format");
+    for (const bad of ["2026-7", "26-07", "2026/07", "2026-07-01", "", "July 2026"]) {
+      expect(() => getWorkspaceMonthBounds(bad, timezone), bad).toThrow("Use a month in YYYY-MM format");
+    }
+    expect(getWorkspaceMonthBounds("2026-01", timezone).start.toISOString()).toBe("2025-12-31T22:00:00.000Z");
+    expect(getWorkspaceMonthBounds("2026-12", timezone).end.toISOString()).toBe("2026-12-31T22:00:00.000Z");
+  });
+
   it("supports UTC workspaces without changing the period contract", () => {
     const august = getWorkspaceInvoicePeriod("2026-08", "UTC");
     expect(august.start.toISOString()).toBe("2026-08-01T00:00:00.000Z");
