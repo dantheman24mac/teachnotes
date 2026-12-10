@@ -5,7 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireApprovedUser } from "@/lib/auth";
-import { getBusinessSettings, getInvoice, getInvoicePreview, getStudent } from "@/lib/data";
+import { buildInvoiceLineRows, getBusinessSettings, getInvoice, getInvoicePreview, getStudent } from "@/lib/data";
 import { generateInvoiceArtifacts, INVOICE_ARTIFACT_MIME } from "@/lib/invoice-artifacts";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { Invoice } from "@/lib/types";
@@ -241,7 +241,7 @@ export async function saveDraftInvoice(formData: FormData) {
   const rawStudentId = String(formData.get("studentId") ?? "");
   const studentId = kind === "student" ? z.string().uuid().parse(rawStudentId) : undefined;
   const settings = await getBusinessSettings();
-  const [{ totalCents, period }, student] = await Promise.all([
+  const [{ totalCents, period, lines }, student] = await Promise.all([
     getInvoicePreview(month, studentId, settings),
     studentId ? getStudent(studentId, { includeArchived: true }) : Promise.resolve(null),
   ]);
@@ -251,6 +251,15 @@ export async function saveDraftInvoice(formData: FormData) {
   const supabase = await createClient();
   const { data, error } = await supabase.from("invoices").insert({ owner_id: user.id, kind, status: "draft", document_format: "spreadsheet_v1", student_id: studentId ?? null, period_start: period.start.toISOString(), period_end: period.end.toISOString(), tutor_snapshot: settings, recipient_snapshot: recipient, total_cents: totalCents }).select("id").single();
   if (error) throw error;
+  if (lines.length) {
+    // Released-at-now draft lines are a snapshot only; they must not claim the lessons.
+    const { error: linesError } = await supabase.from("invoice_lines").insert(buildInvoiceLineRows(data.id, lines, new Date().toISOString()));
+    if (linesError) {
+      // No transaction spans the two inserts, so remove the header instead of leaving a lineless draft.
+      await supabase.from("invoices").delete().eq("id", data.id).eq("owner_id", user.id);
+      throw linesError;
+    }
+  }
   redirect(`/invoices/${data.id}`);
 }
 
