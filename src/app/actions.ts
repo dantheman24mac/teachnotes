@@ -247,7 +247,7 @@ export async function finalizeInvoice(formData: FormData) {
   const invoiceId = z.string().uuid().parse(data);
   let artifactFailed = false;
   try {
-    const invoice = await getInvoice(invoiceId) as Invoice;
+    const invoice = await getInvoice(invoiceId);
     if (!invoice) throw new Error("Finalized invoice could not be reloaded");
     await storeInvoiceArtifacts(user.id, invoice);
   } catch (artifactError) {

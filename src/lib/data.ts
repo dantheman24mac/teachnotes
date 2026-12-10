@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { demoInvoices, demoLessons, demoSettings, demoStudents } from "./demo-data";
 import {
   calculateInvoiceTotal,
@@ -25,7 +26,19 @@ function mapStudent(row: Record<string, unknown>): Student {
   };
 }
 
-function mapLesson(row: Record<string, unknown>): Lesson {
+const lessonStatusSchema = z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]);
+const billingOverrideSchema = z.enum(["default", "billable", "non_billable"]);
+const invoiceKindSchema = z.enum(["consolidated", "student"]);
+const invoiceStatusSchema = z.enum(["draft", "finalized", "void"]);
+const invoiceDocumentFormatSchema = z.enum(["legacy_pdf", "spreadsheet_v1"]);
+
+function parseDbEnum<T extends z.ZodType>(schema: T, value: unknown, field: string): z.infer<T> {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error(`Invalid ${field} value in database row: ${JSON.stringify(value)}`);
+  return parsed.data;
+}
+
+export function mapLesson(row: Record<string, unknown>): Lesson {
   const student = row.students as { display_name?: string } | null;
   return {
     id: String(row.id),
@@ -34,8 +47,8 @@ function mapLesson(row: Record<string, unknown>): Lesson {
     startsAt: String(row.starts_at),
     durationMinutes: Number(row.duration_minutes),
     rateCents: Number(row.rate_cents),
-    status: row.status as Lesson["status"],
-    billingOverride: row.billing_override as Lesson["billingOverride"],
+    status: parseDbEnum(lessonStatusSchema, row.status, "lesson status"),
+    billingOverride: parseDbEnum(billingOverrideSchema, row.billing_override, "lesson billing_override"),
     notes: String(row.notes ?? ""),
     version: Number(row.version),
     syncRevision: Number(row.sync_revision),
@@ -92,9 +105,9 @@ function mapInvoice(row: InvoiceDatabaseRow): Invoice {
   return {
     id: String(row.id),
     number: row.number ? String(row.number) : null,
-    kind: row.kind as Invoice["kind"],
+    kind: parseDbEnum(invoiceKindSchema, row.kind, "invoice kind"),
     studentId: row.student_id ? String(row.student_id) : null,
-    status: row.status as Invoice["status"],
+    status: parseDbEnum(invoiceStatusSchema, row.status, "invoice status"),
     periodStart: String(row.period_start),
     periodEnd: String(row.period_end),
     recipientName: recipientSnapshot.name,
@@ -104,7 +117,7 @@ function mapInvoice(row: InvoiceDatabaseRow): Invoice {
     issuedAt: row.issued_at ? String(row.issued_at) : null,
     dueAt: row.due_at ? String(row.due_at) : null,
     voidReason: row.void_reason ? String(row.void_reason) : null,
-    documentFormat: row.document_format === "spreadsheet_v1" ? "spreadsheet_v1" : "legacy_pdf",
+    documentFormat: parseDbEnum(invoiceDocumentFormatSchema, row.document_format, "invoice document_format"),
     pdfPath: row.pdf_path ? String(row.pdf_path) : null,
     xlsxPath: row.xlsx_path ? String(row.xlsx_path) : null,
     lines: (row.invoice_lines ?? [])
@@ -114,7 +127,7 @@ function mapInvoice(row: InvoiceDatabaseRow): Invoice {
         studentName: String(line.student_name),
         lessonDate: String(line.lesson_date),
         durationMinutes: Number(line.duration_minutes),
-        status: line.lesson_status as Lesson["status"],
+        status: parseDbEnum(lessonStatusSchema, line.lesson_status, "invoice line lesson_status"),
         amountCents: Number(line.amount_cents),
       }))
       .sort((left: { lessonDate: string }, right: { lessonDate: string }) => left.lessonDate.localeCompare(right.lessonDate)),
@@ -231,25 +244,29 @@ export function encodeLessonHistoryCursor(cursor: LessonHistoryCursor) {
   return Buffer.from(JSON.stringify(cursor)).toString("base64url");
 }
 
+const lessonHistoryCursorSchema = z.object({ startsAt: z.string(), id: z.string() });
+
 export function decodeLessonHistoryCursor(value: string): LessonHistoryCursor | null {
   if (value.length > lessonHistoryCursorMaxLength) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Partial<LessonHistoryCursor>;
-    if (typeof parsed.startsAt !== "string"
-      || !lessonCursorTimestampPattern.test(parsed.startsAt)
-      || Number.isNaN(Date.parse(parsed.startsAt))
-      || typeof parsed.id !== "string"
-      || !lessonIdPattern.test(parsed.id)) return null;
-    return { startsAt: parsed.startsAt, id: parsed.id };
+    const parsed = lessonHistoryCursorSchema.safeParse(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
+    if (!parsed.success) return null;
+    if (!lessonCursorTimestampPattern.test(parsed.data.startsAt)
+      || Number.isNaN(Date.parse(parsed.data.startsAt))
+      || !lessonIdPattern.test(parsed.data.id)) return null;
+    return parsed.data;
   } catch {
     return null;
   }
 }
 
+// Only scheduled lessons are "upcoming": archiving a student deletes future
+// scheduled lessons but preserves future attended/no-show records, which must
+// not be presented as scheduled on the profile.
 export async function getUpcomingLessons(studentId: string, from: string, limit = 5): Promise<Lesson[]> {
   if (!isSupabaseConfigured()) {
     return demoLessons
-      .filter((lesson) => lesson.studentId === studentId && lesson.startsAt >= from)
+      .filter((lesson) => lesson.studentId === studentId && lesson.status === "scheduled" && lesson.startsAt >= from)
       .sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.id.localeCompare(right.id))
       .slice(0, limit);
   }
@@ -259,6 +276,7 @@ export async function getUpcomingLessons(studentId: string, from: string, limit 
     .from("lessons")
     .select("*, students(display_name)")
     .eq("student_id", studentId)
+    .eq("status", "scheduled")
     .is("deleted_at", null)
     .gte("starts_at", from)
     .order("starts_at", { ascending: true })

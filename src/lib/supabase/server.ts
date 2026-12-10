@@ -1,16 +1,22 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 
+// True only when demo mode was explicitly enabled. Missing Supabase env
+// without DEMO_MODE is a misconfiguration, not demo mode; deployed
+// production/staging already fail loudly via assertEnvironmentConfiguration
+// (see lib/runtime-environment.ts, enforced by the health route). Existing
+// callers key off isSupabaseConfigured() and keep the local demo fallback
+// when no env is set, so this split changes no caller behavior.
+export function isDemoMode() {
+  return process.env.DEMO_MODE === "true";
+}
+
 export function isSupabaseConfigured() {
-  if (process.env.DEMO_MODE === "true") return false;
+  if (isDemoMode()) return false;
   return Boolean(
     process.env.NEXT_PUBLIC_SUPABASE_URL &&
       process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY,
   );
-}
-
-export function isDemoMode() {
-  return process.env.DEMO_MODE === "true" || !isSupabaseConfigured();
 }
 
 export async function createClient() {

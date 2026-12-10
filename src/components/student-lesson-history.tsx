@@ -1,14 +1,30 @@
 "use client";
 
 import { useState } from "react";
+import { z } from "zod";
 import { StatusChip } from "@/components/status-chip";
 import { formatInWorkspaceTime } from "@/lib/timezone";
 import type { Lesson } from "@/lib/types";
 
-interface LessonHistoryResponse {
-  lessons: Lesson[];
-  nextCursor: string | null;
-}
+const lessonSchema = z.object({
+  id: z.string(),
+  studentId: z.string(),
+  studentName: z.string(),
+  startsAt: z.string(),
+  durationMinutes: z.number(),
+  rateCents: z.number(),
+  status: z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]),
+  billingOverride: z.enum(["default", "billable", "non_billable"]),
+  notes: z.string(),
+  version: z.number(),
+  syncRevision: z.number(),
+  invoiced: z.boolean().optional(),
+});
+
+const lessonHistoryResponseSchema = z.object({
+  lessons: z.array(lessonSchema),
+  nextCursor: z.string().nullable(),
+});
 
 export function StudentLessonHistory({
   initialLessons,
@@ -36,7 +52,9 @@ export function StudentLessonHistory({
         credentials: "same-origin",
       });
       if (!response.ok) throw new Error("History request failed");
-      const page = await response.json() as LessonHistoryResponse;
+      const parsedPage = lessonHistoryResponseSchema.safeParse(await response.json().catch(() => null));
+      if (!parsedPage.success) throw new Error("History request failed");
+      const page = parsedPage.data;
       setLessons((current) => {
         const knownIds = new Set(current.map((lesson) => lesson.id));
         return [...current, ...page.lessons.filter((lesson) => !knownIds.has(lesson.id))];
