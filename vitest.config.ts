@@ -6,6 +6,5 @@ export default defineConfig({
   test: {
     include: ["tests/unit/**/*.test.{ts,tsx}"],
     environment: "node",
-    coverage: { provider: "v8", reporter: ["text", "html"], include: ["src/lib/domain.ts", "src/lib/recurrence.ts"] },
   },
 });
