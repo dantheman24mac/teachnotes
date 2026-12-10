@@ -14,14 +14,6 @@ async function requireUser() {
   return (await requireApprovedUser()).user;
 }
 
-export async function signOut() {
-  if (isSupabaseConfigured()) {
-    const supabase = await createClient();
-    await supabase.auth.signOut();
-  }
-  redirect("/login");
-}
-
 const studentProfileSchema = z.object({
   displayName: z.string().trim().min(2).max(200),
   guardianName: z.string().trim().optional(),

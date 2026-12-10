@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { AuthorizationError, requireApprovedUser } from "@/lib/auth";
-import { demoLessons, demoStudents } from "@/lib/demo-data";
+import { demoLessons } from "@/lib/demo-data";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { Lesson, SyncOperation, SyncRejection } from "@/lib/types";
 
@@ -24,38 +24,25 @@ function mapLesson(row: Record<string, unknown>): Lesson {
   return { id: String(row.id), studentId: String(row.student_id), studentName: student?.display_name ?? "Student", startsAt: String(row.starts_at), durationMinutes: Number(row.duration_minutes), rateCents: Number(row.rate_cents), status: row.status as Lesson["status"], billingOverride: row.billing_override as Lesson["billingOverride"], notes: String(row.notes ?? ""), version: Number(row.version), syncRevision: Number(row.sync_revision), invoiced: Boolean(row.invoiced_at) };
 }
 
-export async function GET(request: Request) {
-  const after = Math.max(0, Number(new URL(request.url).searchParams.get("after") ?? 0));
-  if (!isSupabaseConfigured()) return Response.json({ revision: 100, lessons: demoLessons.filter((lesson) => lesson.syncRevision > after), students: demoStudents.filter((student) => (student.syncRevision ?? 0) > after), tombstones: [] }, { headers: { "cache-control": "private, no-store" } });
-  try {
-    await requireApprovedUser();
-  } catch (error) {
-    const status = error instanceof AuthorizationError ? error.status : 500;
-    return Response.json({ error: status === 401 ? "Unauthorized" : "Forbidden" }, { status });
-  }
-  const supabase = await createClient();
-  const [{ data: lessonRows, error: lessonError }, { data: studentRows, error: studentError }] = await Promise.all([
-    supabase.from("lessons").select("*, students(display_name)").gt("sync_revision", after).order("sync_revision").limit(500),
-    supabase.from("students").select("*").gt("sync_revision", after).order("sync_revision").limit(500),
-  ]);
-  if (lessonError || studentError) return Response.json({ error: "Sync failed" }, { status: 500 });
-  const revision = Math.max(after, ...(lessonRows ?? []).map((row) => Number(row.sync_revision)), ...(studentRows ?? []).map((row) => Number(row.sync_revision)));
-  return Response.json({ revision, lessons: (lessonRows ?? []).filter((row) => !row.deleted_at).map(mapLesson), students: (studentRows ?? []).filter((row) => !row.deleted_at), tombstones: [...(lessonRows ?? []).filter((row) => row.deleted_at).map((row) => ({ entity: "lesson", id: row.id })), ...(studentRows ?? []).filter((row) => row.deleted_at).map((row) => ({ entity: "student", id: row.id }))] }, { headers: { "cache-control": "private, no-store" } });
-}
-
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
   const parsed = z.object({ operations: z.array(operationSchema).max(100) }).safeParse(body);
   if (!parsed.success) return Response.json({ error: "Invalid sync payload", details: parsed.error.flatten() }, { status: 400 });
   if (!isSupabaseConfigured()) {
     const requestLessons = new Map(demoLessons.map((lesson) => [lesson.id, lesson]));
-    const applied = parsed.data.operations.map((operation, index) => {
-      const existing = requestLessons.get(operation.lessonId)!;
+    const applied: Array<{ operationId: string; lesson: Lesson }> = [];
+    const rejected: SyncRejection[] = [];
+    parsed.data.operations.forEach((operation, index) => {
+      const existing = requestLessons.get(operation.lessonId);
+      if (!existing) {
+        rejected.push({ operationId: operation.id, lessonId: operation.lessonId, reason: "lesson_not_found" });
+        return;
+      }
       const updated = { ...existing, ...operation.patch, version: existing.version + 1, syncRevision: existing.syncRevision + 100 + index };
       requestLessons.set(operation.lessonId, updated);
-      return { operationId: operation.id, lesson: updated };
+      applied.push({ operationId: operation.id, lesson: updated });
     });
-    return Response.json({ applied, conflicts: [], rejected: [] }, { headers: { "cache-control": "private, no-store", "x-teachnotes-demo": "true" } });
+    return Response.json({ applied, conflicts: [], rejected }, { headers: { "cache-control": "private, no-store", "x-teachnotes-demo": "true" } });
   }
   try {
     await requireApprovedUser();
