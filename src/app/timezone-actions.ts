@@ -1,11 +1,11 @@
 "use server";
 
-import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { formatInTimeZone } from "date-fns-tz";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { requireApprovedUser } from "@/lib/auth";
 import { getBusinessSettings, getStudent } from "@/lib/data";
-import { buildSeriesReplacement, expandSeries } from "@/lib/recurrence";
+import { buildSeriesReplacement, expandSeries, parseLocalDateTime, parseWeekdays } from "@/lib/recurrence";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 
 async function requireUser() {
@@ -22,16 +22,45 @@ export async function createLessonSeries(formData: FormData) {
   const studentId = z.string().uuid().parse(formData.get("studentId"));
   const startsAtLocal = z.string().min(10).parse(formData.get("startsAtLocal"));
   const frequency = z.enum(["weekly", "fortnightly"]).parse(formData.get("frequency"));
-  const weekdays = formData.getAll("weekdays").map(Number);
+  const weekdays = parseWeekdays(formData.getAll("weekdays").map(String));
   const until = String(formData.get("until") ?? "") || null;
   const exclusions = String(formData.get("exclusions") ?? "")
     .split(",")
     .map((value) => value.trim())
     .filter((value) => /^\d{4}-\d{2}-\d{2}$/.test(value));
   const [student, settings] = await Promise.all([getStudent(studentId), getBusinessSettings()]);
-  if (!student || weekdays.length === 0) throw new Error("Choose a student and at least one weekday");
+  if (!student) throw new Error("Choose a student");
+
+  const startsAt = parseLocalDateTime(startsAtLocal, settings.timezone);
+  if (startsAt < new Date()) throw new Error("Choose a start time in the future");
+
+  // Expand before inserting anything, so a bad schedule cannot leave an orphan series row.
+  const occurrences = expandSeries({
+    startsAtLocal,
+    timezone: settings.timezone,
+    frequency,
+    weekdays,
+    until,
+    exclusions,
+  });
 
   const supabase = await createClient();
+
+  if (occurrences.length > 0) {
+    const { data: occupied, error: occupiedError } = await supabase
+      .from("lessons")
+      .select("starts_at")
+      .eq("student_id", studentId)
+      .is("deleted_at", null)
+      .gte("starts_at", occurrences[0].toISOString())
+      .lte("starts_at", occurrences[occurrences.length - 1].toISOString());
+    if (occupiedError) throw occupiedError;
+    const occurrenceStarts = new Set(occurrences.map((date) => date.toISOString()));
+    if ((occupied ?? []).some((lesson) => occurrenceStarts.has(new Date(lesson.starts_at).toISOString()))) {
+      throw new Error("That time is already booked for this student");
+    }
+  }
+
   const { data: series, error } = await supabase
     .from("lesson_series")
     .insert({
@@ -47,15 +76,6 @@ export async function createLessonSeries(formData: FormData) {
     .select("id")
     .single();
   if (error) throw error;
-
-  const occurrences = expandSeries({
-    startsAtLocal,
-    timezone: settings.timezone,
-    frequency,
-    weekdays,
-    until,
-    exclusions,
-  });
   const rows = occurrences.map((date) => ({
     owner_id: user.id,
     student_id: studentId,
@@ -88,6 +108,7 @@ export async function rescheduleLesson(formData: FormData) {
   const nextLocal = z.string().min(10).parse(formData.get("startsAtLocal"));
   const scope = z.enum(["one", "following", "all_future"]).parse(formData.get("scope"));
   const settings = await getBusinessSettings();
+  const next = parseLocalDateTime(nextLocal, settings.timezone);
   const supabase = await createClient();
   const { data: current, error } = await supabase
     .from("lessons")
@@ -103,7 +124,9 @@ export async function rescheduleLesson(formData: FormData) {
     return;
   }
 
-  const next = fromZonedTime(nextLocal, settings.timezone);
+  if ((scope === "one" || !current.series_id) && next < new Date()) {
+    throw new Error("Choose a time in the future");
+  }
   if (scope === "one" || !current.series_id) {
     const { error: updateError } = await supabase.rpc("reschedule_lesson_series", {
       p_lesson_id: lessonId,
