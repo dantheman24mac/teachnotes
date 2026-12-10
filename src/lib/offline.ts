@@ -2,7 +2,7 @@
 
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { z } from "zod";
-import type { Lesson, Student, SyncConflict, SyncOperation } from "./types";
+import type { Lesson, SyncOperation } from "./types";
 
 const lessonSchema = z.object({
   id: z.string(),
@@ -42,14 +42,11 @@ const syncResponseSchema = z.object({
 interface TeachNotesDB extends DBSchema {
   lessons: { key: string; value: Lesson; indexes: { "by-start": string } };
   serverLessons: { key: string; value: Lesson };
-  students: { key: string; value: Student };
   outbox: { key: string; value: SyncOperation; indexes: { "by-created": string } };
-  conflicts: { key: string; value: SyncConflict };
   meta: { key: string; value: { key: string; value: number | string } };
 }
 
 const ACTIVE_USER_KEY = "teachnotes-active-user";
-const LEGACY_DATABASE = "teachnotes";
 const DATABASE_VERSION = 2;
 const LAST_CLIENT_TIMESTAMP_KEY = "last-client-timestamp";
 const databases = new Map<string, Promise<IDBPDatabase<TeachNotesDB>>>();
@@ -67,10 +64,8 @@ function openTeachNotesDatabase(name: string) {
       if (oldVersion < 1) {
         const lessons = db.createObjectStore("lessons", { keyPath: "id" });
         lessons.createIndex("by-start", "startsAt");
-        db.createObjectStore("students", { keyPath: "id" });
         const outbox = db.createObjectStore("outbox", { keyPath: "id" });
         outbox.createIndex("by-created", "clientTimestamp");
-        db.createObjectStore("conflicts", { keyPath: "operation.id" });
         db.createObjectStore("meta", { keyPath: "key" });
       }
       if (oldVersion < 2) db.createObjectStore("serverLessons", { keyPath: "id" });
@@ -80,68 +75,39 @@ function openTeachNotesDatabase(name: string) {
   return opened;
 }
 
-async function retryStoredConflicts(db: IDBPDatabase<TeachNotesDB>) {
-  const conflicts = await db.getAll("conflicts");
-  if (!conflicts.length) return;
-  const tx = db.transaction(["outbox", "conflicts"], "readwrite");
-  for (const conflict of conflicts) {
-    await tx.objectStore("outbox").put({ ...conflict.operation, id: crypto.randomUUID(), baseVersion: conflict.serverLesson.version });
-    await tx.objectStore("conflicts").delete(conflict.operation.id);
-  }
-  await tx.done;
-}
-
-async function legacyDatabaseExists() {
-  if (!("databases" in indexedDB)) return true;
-  const entries = await indexedDB.databases();
-  return entries.some((entry) => entry.name === LEGACY_DATABASE);
-}
-
-async function migrateLegacyDatabase(userId: string) {
-  const target = await openTeachNotesDatabase(offlineDatabaseName(userId));
-  if (await target.get("meta", "legacy-migration-complete")) return;
-  if (!(await legacyDatabaseExists())) {
-    await target.put("meta", { key: "legacy-migration-complete", value: new Date().toISOString() });
+// Best-effort: databases left behind by a previous account on this shared
+// device must not linger. Any failure (unsupported API, blocked delete)
+// is ignored so signing in never breaks because of cleanup.
+async function cleanupOtherUserDatabases(currentUserId: string) {
+  try {
+    if (typeof indexedDB === "undefined" || !("databases" in indexedDB)) return;
+    const currentName = offlineDatabaseName(currentUserId);
+    const entries = await indexedDB.databases();
+    for (const entry of entries) {
+      const name = entry.name;
+      if (!name || name === currentName || !name.startsWith("teachnotes-user-")) continue;
+      try {
+        const cached = databases.get(name);
+        if (cached) {
+          databases.delete(name);
+          (await cached).close();
+        }
+        await deleteDB(name);
+      } catch {
+        return;
+      }
+    }
+  } catch {
     return;
   }
-
-  const legacy = await openDB<TeachNotesDB>(LEGACY_DATABASE, DATABASE_VERSION, {
-    upgrade(db, oldVersion) {
-      if (oldVersion < 1) {
-        const lessons = db.createObjectStore("lessons", { keyPath: "id" });
-        lessons.createIndex("by-start", "startsAt");
-        db.createObjectStore("students", { keyPath: "id" });
-        const outbox = db.createObjectStore("outbox", { keyPath: "id" });
-        outbox.createIndex("by-created", "clientTimestamp");
-        db.createObjectStore("conflicts", { keyPath: "operation.id" });
-        db.createObjectStore("meta", { keyPath: "key" });
-      }
-      if (oldVersion < 2) db.createObjectStore("serverLessons", { keyPath: "id" });
-    },
-  });
-  const [lessons, students, outbox, conflicts, meta] = await Promise.all([
-    legacy.getAll("lessons"), legacy.getAll("students"), legacy.getAll("outbox"), legacy.getAll("conflicts"), legacy.getAll("meta"),
-  ]);
-  const tx = target.transaction(["lessons", "students", "outbox", "conflicts", "meta"], "readwrite");
-  for (const lesson of lessons) await tx.objectStore("lessons").put(lesson);
-  for (const student of students) await tx.objectStore("students").put(student);
-  for (const operation of outbox) await tx.objectStore("outbox").put(operation);
-  for (const conflict of conflicts) await tx.objectStore("conflicts").put(conflict);
-  for (const item of meta) await tx.objectStore("meta").put(item);
-  await tx.objectStore("meta").put({ key: "legacy-migration-complete", value: new Date().toISOString() });
-  await tx.done;
-  legacy.close();
-  await deleteDB(LEGACY_DATABASE);
-  await retryStoredConflicts(target);
 }
 
-export function prepareOfflineUser(userId: string, migrateLegacy: boolean) {
+export function prepareOfflineUser(userId: string) {
   const existing = preparations.get(userId);
   if (existing) return existing;
   const preparation = (async () => {
-    if (migrateLegacy) await migrateLegacyDatabase(userId);
-    const db = await openTeachNotesDatabase(offlineDatabaseName(userId));
-    await retryStoredConflicts(db);
+    await openTeachNotesDatabase(offlineDatabaseName(userId));
+    await cleanupOtherUserDatabases(userId);
   })();
   preparations.set(userId, preparation);
   return preparation;
@@ -156,9 +122,14 @@ function notify() {
   if (typeof window !== "undefined") window.dispatchEvent(new Event("teachnotes:sync"));
 }
 
+export function activeOfflineUserId() {
+  return typeof localStorage === "undefined" ? null : localStorage.getItem(ACTIVE_USER_KEY);
+}
+
 export async function setOfflineSessionMarker(userId: string) {
   localStorage.setItem(ACTIVE_USER_KEY, userId);
   navigator.serviceWorker?.controller?.postMessage({ type: "SET_ACTIVE_USER", userId });
+  await cleanupOtherUserDatabases(userId);
 }
 
 export async function clearOfflineSessionMarker() {
@@ -179,14 +150,9 @@ export async function cacheLessons(userId: string, lessons: Lesson[]) {
   await tx.done;
 }
 
-export async function cacheStudents(userId: string, students: Student[]) {
-  const db = await database(userId);
-  const tx = db.transaction("students", "readwrite");
-  await Promise.all([...students.map((student) => tx.store.put(student)), tx.done]);
-}
-
 export async function getCachedLessons(userId: string) {
-  return (await database(userId)).getAll("lessons");
+  const lessons = await (await database(userId)).getAll("lessons");
+  return lessons.sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
 }
 
 export async function getCachedLesson(userId: string, lessonId: string) {
@@ -235,19 +201,18 @@ export async function flushOutbox(userId: string) {
     const result = parsedResult.data;
     const rejected = result.rejected ?? [];
     const completed = new Set(result.applied.map((item) => item.operationId));
+    // The server resolves edits with field-level last-write-wins, so a
+    // conflict needs no retry: the operation is done and the server
+    // lesson below replaces the cached copy.
     for (const conflict of result.conflicts) completed.add(conflict.operation.id);
     for (const rejection of rejected) completed.add(rejection.operationId);
     if (completed.size !== operations.length || operations.some((operation) => !completed.has(operation.id))) {
       throw new Error("Sync response did not match requested operations");
     }
 
-    const tx = db.transaction(["lessons", "serverLessons", "outbox", "conflicts"], "readwrite");
+    const tx = db.transaction(["lessons", "serverLessons", "outbox"], "readwrite");
     for (const item of result.applied) await tx.objectStore("outbox").delete(item.operationId);
-    for (const conflict of result.conflicts) {
-      await tx.objectStore("outbox").delete(conflict.operation.id);
-      await tx.objectStore("outbox").put({ ...conflict.operation, id: crypto.randomUUID(), baseVersion: conflict.serverLesson.version });
-      await tx.objectStore("conflicts").delete(conflict.operation.id);
-    }
+    for (const conflict of result.conflicts) await tx.objectStore("outbox").delete(conflict.operation.id);
     for (const rejection of rejected) await tx.objectStore("outbox").delete(rejection.operationId);
     const remaining = await tx.objectStore("outbox").getAll();
     const remainingLessonIds = new Set(remaining.map((operation) => operation.lessonId));
@@ -284,7 +249,7 @@ export async function clearOfflineData(userId?: string) {
   const resolvedUserId = userId ?? localStorage.getItem(ACTIVE_USER_KEY);
   if (resolvedUserId) {
     const db = await database(resolvedUserId);
-    const tx = db.transaction(["lessons", "serverLessons", "students", "outbox", "conflicts", "meta"], "readwrite");
+    const tx = db.transaction(["lessons", "serverLessons", "outbox", "meta"], "readwrite");
     await Promise.all([...Array.from(tx.objectStoreNames).map((name) => tx.objectStore(name).clear()), tx.done]);
   }
   await clearOfflineSessionMarker();

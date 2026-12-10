@@ -119,11 +119,6 @@ export interface SyncOperation {
   clientTimestamp: string;
 }
 
-export interface SyncConflict {
-  operation: SyncOperation;
-  serverLesson: Lesson;
-}
-
 export interface SyncRejection {
   operationId: string;
   lessonId: string;

@@ -8,7 +8,7 @@ import { expandSeries } from "./recurrence";
 import { requireApprovedUser } from "./auth";
 import { createClient, isSupabaseConfigured } from "./supabase/server";
 import { getWorkspaceInvoicePeriod } from "./timezone";
-import type { BusinessSettings, Invoice, InvoiceRecipientSnapshot, Lesson, Student } from "./types";
+import type { BusinessSettings, Invoice, InvoiceLine, InvoiceRecipientSnapshot, Lesson, Student } from "./types";
 
 function mapStudent(row: Record<string, unknown>): Student {
   return {
@@ -177,13 +177,17 @@ export async function getLessons(options?: {
   to?: string;
   studentId?: string;
   limit?: number;
+  offset?: number;
 }): Promise<Lesson[]> {
+  const limit = options?.limit ?? 500;
+  const offset = options?.offset ?? 0;
   if (!isSupabaseConfigured()) {
-    return demoLessons
+    return [...demoLessons]
+      .sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.id.localeCompare(right.id))
       .filter((lesson) => !options?.studentId || lesson.studentId === options.studentId)
       .filter((lesson) => !options?.from || lesson.startsAt >= options.from)
       .filter((lesson) => !options?.to || lesson.startsAt <= options.to)
-      .slice(0, options?.limit ?? 500);
+      .slice(offset, offset + limit);
   }
   await requireApprovedUser();
   const supabase = await createClient();
@@ -192,13 +196,34 @@ export async function getLessons(options?: {
     .select("*, students(display_name)")
     .is("deleted_at", null)
     .order("starts_at", { ascending: true })
-    .limit(options?.limit ?? 500);
+    .order("id", { ascending: true });
+  if (options?.offset !== undefined) {
+    query = query.range(offset, offset + limit - 1);
+  } else {
+    query = query.limit(limit);
+  }
   if (options?.from) query = query.gte("starts_at", options.from);
   if (options?.to) query = query.lte("starts_at", options.to);
   if (options?.studentId) query = query.eq("student_id", options.studentId);
   const { data, error } = await query;
   if (error) throw error;
   return (data ?? []).map(mapLesson);
+}
+
+/** Page size for fetches that must be complete (invoice preview), unlike the capped default above. */
+export const INVOICE_PREVIEW_PAGE_SIZE = 500;
+
+/** Fetch every page until a short page arrives. A total that is an exact multiple costs one extra empty fetch. */
+export async function collectAllPages<T>(
+  fetchPage: (offset: number, limit: number) => Promise<T[]>,
+  pageSize = INVOICE_PREVIEW_PAGE_SIZE,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await fetchPage(offset, pageSize);
+    all.push(...page);
+    if (page.length < pageSize) return all;
+  }
 }
 
 export interface LessonHistoryCursor {
@@ -405,6 +430,35 @@ export async function getInvoice(id: string) {
   return data ? mapInvoice(data) : null;
 }
 
+export function toInvoiceLine(lesson: Lesson): InvoiceLine {
+  return {
+    lessonId: lesson.id,
+    studentName: lesson.studentName,
+    lessonDate: lesson.startsAt,
+    durationMinutes: lesson.durationMinutes,
+    status: lesson.status,
+    amountCents: lesson.rateCents,
+  };
+}
+
+/**
+ * DB rows for public.invoice_lines, mirroring the columns finalize_invoice inserts.
+ * Draft lines pass releasedAt: an active line (released_at null) claims the lesson, so
+ * storing preview lines as active would make finalize_invoice skip those lessons.
+ */
+export function buildInvoiceLineRows(invoiceId: string, lines: InvoiceLine[], releasedAt?: string) {
+  return lines.map((line) => ({
+    invoice_id: invoiceId,
+    lesson_id: line.lessonId,
+    student_name: line.studentName,
+    lesson_date: line.lessonDate,
+    duration_minutes: line.durationMinutes,
+    lesson_status: line.status,
+    amount_cents: line.amountCents,
+    ...(releasedAt ? { released_at: releasedAt } : {}),
+  }));
+}
+
 export async function getInvoicePreview(
   month: string,
   studentId?: string,
@@ -412,7 +466,11 @@ export async function getInvoicePreview(
 ) {
   const settings = settingsOverride ?? await getBusinessSettings();
   const period = getWorkspaceInvoicePeriod(month, settings.timezone);
-  const lessons = await getLessons({ from: period.start.toISOString(), to: period.end.toISOString(), studentId });
+  // Preview must cover the whole period like finalize_invoice, not getLessons' capped default.
+  const lessons = await collectAllPages((offset, limit) =>
+    getLessons({ from: period.start.toISOString(), to: period.end.toISOString(), studentId, limit, offset }),
+  );
   const eligible = getInvoiceEligibleLessons(lessons);
-  return { lessons: eligible, totalCents: calculateInvoiceTotal(eligible), period, settings };
+  const lines = eligible.map(toInvoiceLine);
+  return { lessons: eligible, lines, totalCents: calculateInvoiceTotal(eligible), period, settings };
 }

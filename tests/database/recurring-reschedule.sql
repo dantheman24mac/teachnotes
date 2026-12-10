@@ -589,4 +589,88 @@ begin
 end;
 $$;
 
+-- Single-lesson reschedule rejects a past target and an occupied same-student time, but accepts a free future time.
+insert into public.lessons (
+  id, owner_id, student_id, starts_at, duration_minutes, rate_cents, status, notes
+) values
+  (
+    '33333333-3333-4333-8333-333333333361',
+    '33333333-3333-4333-8333-333333333333',
+    '33333333-3333-4333-8333-333333333301',
+    '2035-01-07 08:00:00+00',
+    45, 42000, 'scheduled', 'one-path guard target'
+  ),
+  (
+    '33333333-3333-4333-8333-333333333362',
+    '33333333-3333-4333-8333-333333333333',
+    '33333333-3333-4333-8333-333333333301',
+    '2035-01-14 08:00:00+00',
+    45, 42000, 'scheduled', 'one-path occupying lesson'
+  );
+
+do $$
+declare before_start timestamptz;
+begin
+  select starts_at into before_start
+  from public.lessons where id = '33333333-3333-4333-8333-333333333361';
+  begin
+    perform public.reschedule_lesson_series(
+      '33333333-3333-4333-8333-333333333361',
+      'one',
+      clock_timestamp() - interval '1 day'
+    );
+    raise exception 'one-only reschedule into the past was accepted';
+  exception when others then
+    if sqlerrm = 'one-only reschedule into the past was accepted' then raise; end if;
+  end;
+  if (select starts_at from public.lessons where id = '33333333-3333-4333-8333-333333333361') <> before_start then
+    raise exception 'rejected past one-only reschedule changed the lesson';
+  end if;
+end;
+$$;
+
+do $$
+declare before_start timestamptz;
+begin
+  select starts_at into before_start
+  from public.lessons where id = '33333333-3333-4333-8333-333333333361';
+  begin
+    perform public.reschedule_lesson_series(
+      '33333333-3333-4333-8333-333333333361',
+      'one',
+      '2035-01-14 08:00:00+00'
+    );
+    raise exception 'one-only reschedule onto an occupied time was accepted';
+  exception when others then
+    if sqlerrm = 'one-only reschedule onto an occupied time was accepted' then raise; end if;
+  end;
+  if (select starts_at from public.lessons where id = '33333333-3333-4333-8333-333333333361') <> before_start then
+    raise exception 'rejected occupied one-only reschedule changed the lesson';
+  end if;
+end;
+$$;
+
+select public.reschedule_lesson_series(
+  p_lesson_id => '33333333-3333-4333-8333-333333333361',
+  p_scope => 'one',
+  p_next_starts_at => '2035-01-21 08:00:00+00'
+);
+
+do $$
+begin
+  if not exists (
+    select 1 from public.lessons
+    where id = '33333333-3333-4333-8333-333333333361'
+      and starts_at = '2035-01-21 08:00:00+00'
+      and deleted_at is null
+  ) then raise exception 'valid future one-only reschedule did not move the lesson'; end if;
+  if not exists (
+    select 1 from public.lessons
+    where id = '33333333-3333-4333-8333-333333333362'
+      and starts_at = '2035-01-14 08:00:00+00'
+      and deleted_at is null
+  ) then raise exception 'valid one-only reschedule changed the occupying lesson'; end if;
+end;
+$$;
+
 reset role;
