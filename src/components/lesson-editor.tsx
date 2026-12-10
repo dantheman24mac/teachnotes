@@ -10,6 +10,7 @@ import { useOffline } from "./offline-provider";
 export function LessonEditor({ initialLesson }: { initialLesson: Lesson }) {
   const [lesson, setLesson] = useState(initialLesson);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const dirtyFields = useRef(new Set<keyof LessonPatch>());
   const editRevision = useRef(0);
   const { online, ready, syncNow, userId } = useOffline();
@@ -36,6 +37,7 @@ export function LessonEditor({ initialLesson }: { initialLesson: Lesson }) {
     dirtyFields.current.add(field);
     editRevision.current += 1;
     setSaved(false);
+    setSaveError("");
     setLesson((current) => ({ ...current, [field]: value }));
   }
 
@@ -43,7 +45,15 @@ export function LessonEditor({ initialLesson }: { initialLesson: Lesson }) {
     const patch = Object.fromEntries([...dirtyFields.current].map((field) => [field, lesson[field]])) as LessonPatch;
     if (Object.keys(patch).length === 0) return;
     const savedRevision = editRevision.current;
-    const updated = await queueLessonPatch(userId, lesson, patch);
+    let updated: Lesson;
+    try {
+      updated = await queueLessonPatch(userId, lesson, patch);
+    } catch {
+      // Keep the draft dirty so pressing Save again retries the same fields.
+      setSaveError("Could not save to this device. Your changes are still here — press Save lesson again.");
+      return;
+    }
+    setSaveError("");
     setLesson((current) => {
       const next = { ...updated };
       for (const field of dirtyFields.current) {
@@ -67,5 +77,5 @@ export function LessonEditor({ initialLesson }: { initialLesson: Lesson }) {
   const statusOptions: LessonStatus[] = lesson.status === "scheduled"
     ? ["attended", "no_show", "canceled_rescheduled"]
     : ["scheduled", "attended", "no_show", "canceled_rescheduled"];
-  return <section className="section-card lesson-editor"><div className="section-heading"><div><h2>Lesson outcome</h2><p>Changes save to this device first.</p></div>{!online && <span className="offline-badge"><CloudOff size={14} /> Offline</span>}</div><fieldset><legend>Attendance</legend><div className="outcome-grid">{statusOptions.map((status) => <button type="button" key={status} onClick={() => change("status", status)} aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""}><span className="radio-dot">{lesson.status === status && <Check size={13} />}</span><span><strong>{STATUS_LABELS[status]}</strong><small>{statusDescriptions[status]}</small></span></button>)}</div></fieldset><label>Lesson notes<textarea rows={8} value={lesson.notes} onChange={(event) => change("notes", event.target.value)} placeholder="What did you cover? What should happen next?" /></label><div className="billing-row"><div><strong>Bill this lesson</strong><span>{formatZar(lesson.rateCents)} · {lesson.durationMinutes} minutes</span></div><select aria-label="Billing rule" value={lesson.billingOverride} onChange={(event) => change("billingOverride", event.target.value as BillingOverride)}><option value="default">Use status default ({isBillable(lesson.status, "default") ? "billable" : "not billable"})</option><option value="billable">Billable override</option><option value="non_billable">Non-billable override</option></select></div><button className="button-primary" onClick={() => void save()} type="button"><Save size={17} />{saved ? "Saved" : "Save lesson"}</button></section>;
+  return <section className="section-card lesson-editor"><div className="section-heading"><div><h2>Lesson outcome</h2><p>Changes save to this device first.</p></div>{!online && <span className="offline-badge"><CloudOff size={14} /> Offline</span>}</div><fieldset><legend>Attendance</legend><div className="outcome-grid">{statusOptions.map((status) => <button type="button" key={status} onClick={() => change("status", status)} aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""}><span className="radio-dot">{lesson.status === status && <Check size={13} />}</span><span><strong>{STATUS_LABELS[status]}</strong><small>{statusDescriptions[status]}</small></span></button>)}</div></fieldset><label>Lesson notes<textarea rows={8} value={lesson.notes} onChange={(event) => change("notes", event.target.value)} placeholder="What did you cover? What should happen next?" /></label><div className="billing-row"><div><strong>Bill this lesson</strong><span>{formatZar(lesson.rateCents)} · {lesson.durationMinutes} minutes</span></div><select aria-label="Billing rule" value={lesson.billingOverride} onChange={(event) => change("billingOverride", event.target.value as BillingOverride)}><option value="default">Use status default ({isBillable(lesson.status, "default") ? "billable" : "not billable"})</option><option value="billable">Billable override</option><option value="non_billable">Non-billable override</option></select></div>{saveError && <p className="form-error" role="alert">{saveError}</p>}<button className="button-primary" onClick={() => void save()} type="button"><Save size={17} />{saved ? "Saved" : "Save lesson"}</button></section>;
 }

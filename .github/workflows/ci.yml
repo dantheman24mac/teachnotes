@@ -56,3 +56,65 @@ jobs:
 
       - name: Build the production app
         run: npm run build
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v7
+
+      - name: Run database SQL suites
+        run: sh scripts/test-database.sh
+
+  demo-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEMO_MODE: "true"
+      TEACHNOTES_ENVIRONMENT: demo
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v7
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run demo browser workflow
+        run: npx playwright test tests/e2e/demo-workflow.spec.ts
+
+  invoice-conversion:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@v7
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install LibreOffice Calc and Writer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libreoffice-calc libreoffice-writer fonts-liberation
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Run invoice LibreOffice conversion test
+        env:
+          RUN_INVOICE_CONVERSION_TEST: "true"
+        run: npx vitest run tests/unit/invoice-artifact-integration.test.ts

@@ -51,7 +51,7 @@ export default async function InvoicesPage() {
         {invoices.map((invoice) => {
           const timezone = invoice.tutorSnapshot?.timezone ?? settings.timezone;
           return <tr key={invoice.id}>
-            <td><Link prefetch={false} href={`/invoices/${invoice.id}`} className="invoice-number-link"><FileCheck2 size={17} /><strong>{invoice.number || "Draft"}</strong></Link></td>
+            <td><Link href={`/invoices/${invoice.id}`} className="invoice-number-link"><FileCheck2 size={17} /><strong>{invoice.number || "Draft"}</strong></Link></td>
             <td>{formatInWorkspaceTime(invoice.periodStart, timezone, { month: "short", year: "numeric" })}</td>
             <td>{invoice.recipientName}</td>
             <td><em className={`invoice-status ${invoice.status}`}>{invoice.status}</em></td>

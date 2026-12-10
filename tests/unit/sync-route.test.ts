@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   requireApprovedUser: vi.fn(),
   rpc: vi.fn(),
+  supabaseConfigured: true,
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -13,10 +14,12 @@ vi.mock("@/lib/auth", () => ({
 }));
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(async () => ({ rpc: mocks.rpc })),
-  isSupabaseConfigured: () => true,
+  isSupabaseConfigured: () => mocks.supabaseConfigured,
 }));
 
+import * as syncRoute from "@/app/api/sync/route";
 import { POST } from "@/app/api/sync/route";
+import { demoLessons } from "@/lib/demo-data";
 import type { SyncOperation } from "@/lib/types";
 
 function operation(overrides: Partial<SyncOperation> = {}): SyncOperation {
@@ -58,7 +61,12 @@ function post(operations: SyncOperation[]) {
 describe("sync route", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.supabaseConfigured = true;
     mocks.requireApprovedUser.mockResolvedValue({ user: { id: "owner" } });
+  });
+
+  it("does not export a GET pull handler", () => {
+    expect("GET" in syncRoute).toBe(false);
   });
 
   it("rejects operations for deleted lessons without failing the rest of the batch", async () => {
@@ -97,6 +105,22 @@ describe("sync route", () => {
 
     expect(response.status).toBe(500);
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects unknown demo lesson ids instead of crashing", async () => {
+    mocks.supabaseConfigured = false;
+    const dead = operation();
+    const live = operation({ lessonId: demoLessons[0].id });
+
+    const response = await POST(post([dead, live]));
+    const body = (await response.json()) as {
+      applied: Array<{ operationId: string }>;
+      rejected: Array<{ operationId: string; lessonId: string; reason: string }>;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.applied.map((item) => item.operationId)).toEqual([live.id]);
+    expect(body.rejected).toEqual([{ operationId: dead.id, lessonId: dead.lessonId, reason: "lesson_not_found" }]);
   });
 
   it("rejects empty patches before touching the database", async () => {
