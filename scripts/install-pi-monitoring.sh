@@ -69,10 +69,10 @@ command -v gh >/dev/null 2>&1 || die "GitHub CLI is required to verify the CI ga
 run_id=$(gh run list \
   --repo "$repo_slug" \
   --workflow ci.yml \
-  --commit "$sha" \
-  --limit 1 \
-  --json databaseId \
-  --jq '.[0].databaseId // empty')
+  --branch "$branch" \
+  --limit 20 \
+  --json databaseId,headSha \
+  --jq "[.[] | select(.headSha == \"$sha\")][0].databaseId // empty")
 [[ -n $run_id ]] || die "no TeachNotes CI run exists for $sha yet"
 
 printf 'Waiting for GitHub Actions run %s...\n' "$run_id"

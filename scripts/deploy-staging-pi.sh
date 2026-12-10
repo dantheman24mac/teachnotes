@@ -9,7 +9,7 @@ sha=$(git rev-parse HEAD); [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "invalid SHA"
 remote_sha=$(git ls-remote --exit-code origin "refs/heads/$branch" | awk '{print $1}')
 [[ $remote_sha == "$sha" ]] || die "HEAD is not the pushed origin/$branch tip"
 repo_slug=$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
-run_id=$(gh run list --repo "$repo_slug" --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+run_id=$(gh run list --repo "$repo_slug" --workflow ci.yml --branch "$branch" --limit 20 --json databaseId,headSha --jq "[.[] | select(.headSha == \"$sha\")][0].databaseId // empty")
 [[ -n $run_id ]] || die "no CI run exists for $sha"
 gh run watch "$run_id" --repo "$repo_slug" --exit-status
 

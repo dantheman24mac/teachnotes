@@ -22,7 +22,7 @@ repo_slug=$(git remote get-url origin)
 repo_slug=${repo_slug#https://github.com/}
 repo_slug=${repo_slug#git@github.com:}
 repo_slug=${repo_slug%.git}
-run_id=$(gh run list --repo "$repo_slug" --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+run_id=$(gh run list --repo "$repo_slug" --workflow ci.yml --branch "$branch" --limit 20 --json databaseId,headSha --jq "[.[] | select(.headSha == \"$sha\")][0].databaseId // empty")
 [[ -n $run_id ]] || die "no TeachNotes CI run exists for $sha"
 gh run watch "$run_id" --repo "$repo_slug" --exit-status
 
