@@ -21,3 +21,14 @@ tar -C "$SUPABASE_DIR" -czf "$DESTINATION/storage.tar.gz" volumes/storage
 sha256sum "$DESTINATION/postgres.dump" "$DESTINATION/storage.tar.gz" > "$DESTINATION/SHA256SUMS"
 
 printf 'TeachNotes backup completed: %s\n' "$DESTINATION"
+
+# A backup on the same disk as the database does not survive disk failure.
+# Set BACKUP_RSYNC_TARGET (for example "nas:/srv/teachnotes-backups" or
+# "user@example.host:/srv/teachnotes-backups") to copy each backup off-device
+# right after it is written and verified locally by its checksums.
+if [ -n "${BACKUP_RSYNC_TARGET:-}" ]; then
+  rsync -a "$DESTINATION/" "${BACKUP_RSYNC_TARGET%/}/$STAMP/"
+  printf 'TeachNotes backup copied off-device: %s/%s\n' "$BACKUP_RSYNC_TARGET" "$STAMP"
+else
+  printf 'WARNING: no BACKUP_RSYNC_TARGET set; this backup exists only on this device.\n' >&2
+fi
