@@ -7,7 +7,7 @@ branch=$(git branch --show-current); [[ -n $branch ]] || die "detached HEAD"
 sha=$(git rev-parse HEAD)
 [[ $(git ls-remote --exit-code origin "refs/heads/$branch" | awk '{print $1}') == "$sha" ]] || die "HEAD must be pushed"
 repo_slug=$(git remote get-url origin | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')
-run_id=$(gh run list --repo "$repo_slug" --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+run_id=$(gh run list --repo "$repo_slug" --workflow ci.yml --branch "$branch" --limit 20 --json databaseId,headSha --jq "[.[] | select(.headSha == \"$sha\")][0].databaseId // empty")
 [[ -n $run_id ]] || die "no CI run exists for $sha"; gh run watch "$run_id" --repo "$repo_slug" --exit-status
 ssh -o BatchMode=yes -o ConnectTimeout=10 dantheman bash -s -- "$sha" "$branch" <<'REMOTE'
 set -Eeuo pipefail
