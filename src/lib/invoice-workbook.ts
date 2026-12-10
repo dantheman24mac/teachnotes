@@ -24,9 +24,11 @@ const FONT = "Times New Roman";
 const CURRENCY_FORMAT = '"R" #,##0.00';
 
 function cleanCellText(value: unknown) {
-  return String(value ?? "")
+  const cleaned = String(value ?? "")
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")
     .trim();
+  // Spreadsheet apps evaluate leading =, +, -, @ (and tab/CR-prefixed variants) as formulas.
+  return /^[=+\-@\t\r]/.test(cleaned) ? `'${cleaned}` : cleaned;
 }
 
 function ordinal(day: number) {
