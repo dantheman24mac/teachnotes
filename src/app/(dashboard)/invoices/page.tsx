@@ -1,4 +1,4 @@
-import { ArrowUpRight, FileCheck2, Plus, ReceiptText } from "lucide-react";
+import { FileCheck2, Plus, ReceiptText } from "lucide-react";
 import Link from "next/link";
 import { getBusinessSettings, getInvoices } from "@/lib/data";
 import { formatZar } from "@/lib/domain";
@@ -45,20 +45,21 @@ export default async function InvoicesPage() {
         <div><h2>Invoice history</h2><p>Finalized documents never change.</p></div>
         <ReceiptText />
       </div>
-      {invoices.length ? <div className="invoice-table">
-        <div className="table-head"><span>Invoice</span><span>Period</span><span>Recipient</span><span>Status</span><span>Total</span><span /></div>
+      {invoices.length ? <div className="invoice-table-wrap"><table className="invoice-table">
+        <thead><tr><th scope="col">Invoice</th><th scope="col">Period</th><th scope="col">Recipient</th><th scope="col">Status</th><th scope="col">Total</th></tr></thead>
+        <tbody>
         {invoices.map((invoice) => {
           const timezone = invoice.tutorSnapshot?.timezone ?? settings.timezone;
-          return <Link href={`/invoices/${invoice.id}`} className="table-row" key={invoice.id}>
-            <span><FileCheck2 size={17} /><strong>{invoice.number || "Draft"}</strong></span>
-            <span>{formatInWorkspaceTime(invoice.periodStart, timezone, { month: "short", year: "numeric" })}</span>
-            <span>{invoice.recipientName}</span>
-            <span><em className={`invoice-status ${invoice.status}`}>{invoice.status}</em></span>
-            <span><strong>{formatZar(invoice.totalCents)}</strong></span>
-            <span><ArrowUpRight /></span>
-          </Link>;
+          return <tr key={invoice.id}>
+            <td><Link href={`/invoices/${invoice.id}`} className="invoice-number-link"><FileCheck2 size={17} /><strong>{invoice.number || "Draft"}</strong></Link></td>
+            <td>{formatInWorkspaceTime(invoice.periodStart, timezone, { month: "short", year: "numeric" })}</td>
+            <td>{invoice.recipientName}</td>
+            <td><em className={`invoice-status ${invoice.status}`}>{invoice.status}</em></td>
+            <td><strong>{formatZar(invoice.totalCents)}</strong></td>
+          </tr>;
         })}
-      </div> : <div className="empty-state"><ReceiptText /><h3>No invoices yet</h3><p>Create your first invoice from completed, billable lessons.</p></div>}
+        </tbody>
+      </table></div> : <div className="empty-state"><ReceiptText /><h3>No invoices yet</h3><p>Create your first invoice from completed, billable lessons.</p></div>}
     </section>
   </>;
 }
