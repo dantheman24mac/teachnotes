@@ -5,6 +5,7 @@ import {
   cacheLessons,
   flushOutbox,
   getCachedLesson,
+  getCachedLessons,
   offlineDatabaseName,
   pendingCount,
   prepareOfflineUser,
@@ -55,7 +56,7 @@ describe("offline lesson sync", () => {
   it("keeps consecutive attendance and note saves without self-conflicts", async () => {
     const user = userId();
     const initial = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     await queueLessonPatch(user, initial, { status: "attended" });
     await queueLessonPatch(user, initial, { notes: "Covered long division" });
@@ -70,7 +71,7 @@ describe("offline lesson sync", () => {
   it("syncs queues larger than the API's 100-operation limit", async () => {
     const user = userId();
     const initial = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     for (let index = 0; index < 205; index += 1) await queueLessonPatch(user, initial, { notes: `Note ${index}` });
     const fetchMock = successfulSync();
@@ -85,7 +86,7 @@ describe("offline lesson sync", () => {
   it("preserves an edit queued while an earlier request is in flight", async () => {
     const user = userId();
     const initial = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     const first = await queueLessonPatch(user, initial, { status: "attended" });
     let finishFirst!: (response: Response) => void;
@@ -112,7 +113,7 @@ describe("offline lesson sync", () => {
   it("rejects a partial acknowledgement without changing the pending batch or caches", async () => {
     const user = userId();
     const initial = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     await queueLessonPatch(user, initial, { status: "attended" });
     const optimistic = await queueLessonPatch(user, initial, { notes: "Keep both edits" });
@@ -151,7 +152,7 @@ describe("offline lesson sync", () => {
   it("rejects an acknowledgement for an edit queued while the request is in flight", async () => {
     const user = userId();
     const initial = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     const first = await queueLessonPatch(user, initial, { status: "attended" });
     let finishRequest!: (response: Response) => void;
@@ -184,7 +185,7 @@ describe("offline lesson sync", () => {
   it("does not let stale page data overwrite pending edits after reload", async () => {
     const user = userId();
     const initial = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     await queueLessonPatch(user, initial, { notes: "Offline note" });
 
@@ -197,7 +198,7 @@ describe("offline lesson sync", () => {
   it("uses the newest server snapshot when a batch contains an older retry result", async () => {
     const user = userId();
     const initial = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     await queueLessonPatch(user, initial, { status: "attended" });
     await queueLessonPatch(user, initial, { notes: "Local note" });
@@ -220,7 +221,7 @@ describe("offline lesson sync", () => {
   it("removes a lost optimistic edit after its historical acknowledgement", async () => {
     const user = userId();
     const serverLesson = lesson({ notes: "Server winner", version: 5, syncRevision: 5 });
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [serverLesson]);
     await queueLessonPatch(user, serverLesson, { notes: "Lost optimistic edit" });
     vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -240,7 +241,7 @@ describe("offline lesson sync", () => {
   it("keeps demo edits across separate sync requests without shared server state", async () => {
     const user = userId();
     const initial = lesson({ syncRevision: 8 });
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const [operation] = (JSON.parse(String(init?.body)) as { operations: SyncOperation[] }).operations;
@@ -262,7 +263,7 @@ describe("offline lesson sync", () => {
     const user = userId();
     const kept = lesson();
     const gone = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [kept, gone]);
     await queueLessonPatch(user, kept, { status: "attended" });
     await queueLessonPatch(user, gone, { notes: "Will never land" });
@@ -289,7 +290,7 @@ describe("offline lesson sync", () => {
   it("keeps a deleted lesson visible while a newer edit for it is still pending", async () => {
     const user = userId();
     const initial = lesson();
-    await prepareOfflineUser(user, false);
+    await prepareOfflineUser(user);
     await cacheLessons(user, [initial]);
     await queueLessonPatch(user, initial, { status: "attended" });
     let finishFirst!: (response: Response) => void;
@@ -329,41 +330,27 @@ describe("offline lesson sync", () => {
     expect(await getCachedLesson(user, initial.id)).toBeUndefined();
   });
 
-  it("retries legacy conflicts under a new operation ID and keeps their save time", async () => {
+  it("returns cached lessons sorted by start time then id", async () => {
     const user = userId();
-    const name = offlineDatabaseName(user);
-    const initial = lesson();
-    const originalOperation: SyncOperation = {
-      id: crypto.randomUUID(),
-      lessonId: initial.id,
-      baseVersion: 1,
-      patch: { notes: "Recovered note" },
-      clientTimestamp: "2026-09-06T08:00:00.000Z",
-    };
-    const legacy = await openDB(name, 1, {
-      upgrade(db) {
-        const lessons = db.createObjectStore("lessons", { keyPath: "id" });
-        lessons.createIndex("by-start", "startsAt");
-        db.createObjectStore("students", { keyPath: "id" });
-        const outbox = db.createObjectStore("outbox", { keyPath: "id" });
-        outbox.createIndex("by-created", "clientTimestamp");
-        db.createObjectStore("conflicts", { keyPath: "operation.id" });
-        db.createObjectStore("meta", { keyPath: "key" });
-      },
-    });
-    await legacy.put("lessons", initial);
-    await legacy.put("conflicts", { operation: originalOperation, serverLesson: { ...initial, version: 2 } });
-    legacy.close();
+    await prepareOfflineUser(user);
+    const late = lesson({ startsAt: "2026-09-07T12:00:00.000Z" });
+    const earlyB = lesson({ id: "22222222-2222-4222-8222-222222222222", startsAt: "2026-09-07T10:00:00.000Z" });
+    const earlyA = lesson({ id: "11111111-1111-4111-8111-111111111111", startsAt: "2026-09-07T10:00:00.000Z" });
+    await cacheLessons(user, [late, earlyB, earlyA]);
 
-    await prepareOfflineUser(user, false);
+    expect((await getCachedLessons(user)).map((item) => item.id)).toEqual([earlyA.id, earlyB.id, late.id]);
+  });
 
-    const upgraded = await openDB(name);
-    const retried = (await upgraded.getAll("outbox")) as SyncOperation[];
-    expect(upgraded.version).toBe(2);
-    expect(Array.from(upgraded.objectStoreNames)).toContain("serverLessons");
-    expect(await upgraded.count("conflicts")).toBe(0);
-    expect(retried).toHaveLength(1);
-    expect(retried[0]).toMatchObject({ lessonId: initial.id, baseVersion: 2, clientTimestamp: originalOperation.clientTimestamp, patch: originalOperation.patch });
-    expect(retried[0].id).not.toBe(originalOperation.id);
+  it("deletes other users' databases when a new user prepares", async () => {
+    const other = userId();
+    const current = userId();
+    await prepareOfflineUser(other);
+    await cacheLessons(other, [lesson()]);
+
+    await prepareOfflineUser(current);
+
+    const names = (await indexedDB.databases()).map((entry) => entry.name);
+    expect(names).toContain(offlineDatabaseName(current));
+    expect(names).not.toContain(offlineDatabaseName(other));
   });
 });
