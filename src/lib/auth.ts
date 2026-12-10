@@ -1,6 +1,7 @@
 import "server-only";
 
 import { cache } from "react";
+import { z } from "zod";
 import type { User } from "@supabase/supabase-js";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 
@@ -36,12 +37,21 @@ export class AuthorizationError extends Error {
   }
 }
 
+const accountRoleSchema = z.enum(["admin", "user"]);
+const accountStatusSchema = z.enum(["pending", "approved", "rejected"]);
+
+function parseDbEnum<T extends z.ZodType>(schema: T, value: unknown, field: string): z.infer<T> {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error(`Invalid ${field} value in database row: ${JSON.stringify(value)}`);
+  return parsed.data;
+}
+
 function mapAccount(row: Record<string, unknown>): Account {
   return {
     userId: String(row.user_id),
     email: String(row.email ?? ""),
-    role: row.role as AccountRole,
-    status: row.status as AccountStatus,
+    role: parseDbEnum(accountRoleSchema, row.role, "account role"),
+    status: parseDbEnum(accountStatusSchema, row.status, "account status"),
     mustChangePassword: Boolean(row.must_change_password),
     protectedAdmin: Boolean(row.is_protected),
     createdAt: String(row.created_at),

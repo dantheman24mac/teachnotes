@@ -15,8 +15,9 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const context = await getAccountContext();
   const destination = accountDestination(context);
   if (destination !== "/today") redirect(destination);
+  if (!context?.account) redirect(destination);
 
-  const account = context!.account!;
+  const account = context.account;
   const isAdmin = account.role === "admin";
   let pendingUserCount = 0;
   if (isAdmin) {
@@ -29,7 +30,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }
 
   return (
-    <OfflineProvider userId={context!.user.id} isBootstrapAdmin={account.protectedAdmin}>
+    <OfflineProvider userId={context.user.id} isBootstrapAdmin={account.protectedAdmin}>
       <AppShell demoMode={false} isAdmin={isAdmin} pendingUserCount={pendingUserCount}>
         {children}
       </AppShell>

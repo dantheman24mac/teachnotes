@@ -45,8 +45,12 @@ export interface LessonSeries {
   timezone: string;
   frequency: "weekly" | "fortnightly";
   weekdays: number[];
+  weekStartsOn: number;
   until?: string | null;
   exclusions: string[];
+  active: boolean;
+  scheduleRevision: number;
+  materializeFrom: string | null;
 }
 
 export interface BusinessSettings {

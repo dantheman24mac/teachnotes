@@ -1,7 +1,43 @@
 "use client";
 
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from "idb";
-import type { Lesson, Student, SyncConflict, SyncOperation, SyncRejection } from "./types";
+import { z } from "zod";
+import type { Lesson, Student, SyncConflict, SyncOperation } from "./types";
+
+const lessonSchema = z.object({
+  id: z.string(),
+  studentId: z.string(),
+  studentName: z.string(),
+  startsAt: z.string(),
+  durationMinutes: z.number(),
+  rateCents: z.number(),
+  status: z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]),
+  billingOverride: z.enum(["default", "billable", "non_billable"]),
+  notes: z.string(),
+  version: z.number(),
+  syncRevision: z.number(),
+  invoiced: z.boolean().optional(),
+});
+
+const patchSchema = z.object({
+  notes: z.string().optional(),
+  status: z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]).optional(),
+  billingOverride: z.enum(["default", "billable", "non_billable"]).optional(),
+});
+
+const syncOperationSchema = z.object({
+  id: z.string(),
+  lessonId: z.string(),
+  baseVersion: z.number(),
+  patch: patchSchema,
+  clientTimestamp: z.string(),
+});
+
+const syncResponseSchema = z.object({
+  applied: z.array(z.object({ operationId: z.string(), lesson: lessonSchema })),
+  conflicts: z.array(z.object({ operation: syncOperationSchema, serverLesson: lessonSchema })),
+  rejected: z.array(z.object({ operationId: z.string(), lessonId: z.string(), reason: z.literal("lesson_not_found") })).optional(),
+});
 
 interface TeachNotesDB extends DBSchema {
   lessons: { key: string; value: Lesson; indexes: { "by-start": string } };
@@ -194,7 +230,9 @@ export async function flushOutbox(userId: string) {
     const response = await fetch("/api/sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operations }) });
     if (!response.ok) throw new Error("Sync is temporarily unavailable");
     const demoAcknowledgement = response.headers.get("x-teachnotes-demo") === "true";
-    const result = (await response.json()) as { applied: Array<{ operationId: string; lesson: Lesson }>; conflicts: SyncConflict[]; rejected?: SyncRejection[] };
+    const parsedResult = syncResponseSchema.safeParse(await response.json().catch(() => null));
+    if (!parsedResult.success) throw new Error("Sync response was invalid");
+    const result = parsedResult.data;
     const rejected = result.rejected ?? [];
     const completed = new Set(result.applied.map((item) => item.operationId));
     for (const conflict of result.conflicts) completed.add(conflict.operation.id);
