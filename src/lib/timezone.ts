@@ -31,6 +31,13 @@ export function getWorkspaceDayBounds(value: DateValue, timezone: string) {
   };
 }
 
+const invoiceMonthPattern = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** Month search params are user input: only a real YYYY-MM month is used, anything else falls back. */
+export function invoiceMonthFromParam(value: string | undefined, fallbackMonth: string) {
+  return value && invoiceMonthPattern.test(value) ? value : fallbackMonth;
+}
+
 export function getWorkspaceMonthBounds(month: string, timezone: string) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new Error("Use a month in YYYY-MM format");
   const startKey = `${month}-01`;

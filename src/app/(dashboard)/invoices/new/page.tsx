@@ -7,12 +7,12 @@ import { PendingSubmitButton } from "@/components/pending-submit-button";
 import { StatusChip } from "@/components/status-chip";
 import { getBusinessSettings, getInvoicePreview, getStudents } from "@/lib/data";
 import { formatZar } from "@/lib/domain";
-import { formatInWorkspaceTime, getWorkspaceDateKey } from "@/lib/timezone";
+import { formatInWorkspaceTime, getWorkspaceDateKey, invoiceMonthFromParam } from "@/lib/timezone";
 
 export default async function NewInvoicePage({ searchParams }: { searchParams: Promise<{ month?: string; kind?: string; student?: string }> }) {
   const params = await searchParams;
   const settings = await getBusinessSettings();
-  const month = params.month ?? getWorkspaceDateKey(new Date(), settings.timezone).slice(0, 7);
+  const month = invoiceMonthFromParam(params.month, getWorkspaceDateKey(new Date(), settings.timezone).slice(0, 7));
   const kind = params.kind === "student" ? "student" : "consolidated";
   const students = await getStudents({ status: "all" });
   const selectedStudent = kind === "student" ? params.student : undefined;
