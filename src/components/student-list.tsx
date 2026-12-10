@@ -29,7 +29,7 @@ export function StudentList({ students, archived }: { students: Student[]; archi
       />
     </div>
     <div className="student-list">
-      {visible.map((student) => <Link prefetch={false} href={`/students/${student.id}`} className="student-row" key={student.id}>
+      {visible.map((student) => <Link href={`/students/${student.id}`} className="student-row" key={student.id}>
         <span className="avatar">{student.displayName.split(" ").map((part) => part[0]).join("").slice(0, 2)}</span>
         <div>
           <strong>{student.displayName}</strong>

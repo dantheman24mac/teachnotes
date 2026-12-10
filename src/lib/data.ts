@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { demoInvoices, demoLessons, demoSettings, demoStudents } from "./demo-data";
 import {
   calculateInvoiceTotal,
@@ -7,7 +8,7 @@ import { expandSeries } from "./recurrence";
 import { requireApprovedUser } from "./auth";
 import { createClient, isSupabaseConfigured } from "./supabase/server";
 import { getWorkspaceInvoicePeriod } from "./timezone";
-import type { BusinessSettings, Invoice, InvoiceRecipientSnapshot, Lesson, Student } from "./types";
+import type { BusinessSettings, Invoice, InvoiceLine, InvoiceRecipientSnapshot, Lesson, Student } from "./types";
 
 function mapStudent(row: Record<string, unknown>): Student {
   return {
@@ -25,7 +26,19 @@ function mapStudent(row: Record<string, unknown>): Student {
   };
 }
 
-function mapLesson(row: Record<string, unknown>): Lesson {
+const lessonStatusSchema = z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]);
+const billingOverrideSchema = z.enum(["default", "billable", "non_billable"]);
+const invoiceKindSchema = z.enum(["consolidated", "student"]);
+const invoiceStatusSchema = z.enum(["draft", "finalized", "void"]);
+const invoiceDocumentFormatSchema = z.enum(["legacy_pdf", "spreadsheet_v1"]);
+
+function parseDbEnum<T extends z.ZodType>(schema: T, value: unknown, field: string): z.infer<T> {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw new Error(`Invalid ${field} value in database row: ${JSON.stringify(value)}`);
+  return parsed.data;
+}
+
+export function mapLesson(row: Record<string, unknown>): Lesson {
   const student = row.students as { display_name?: string } | null;
   return {
     id: String(row.id),
@@ -34,8 +47,8 @@ function mapLesson(row: Record<string, unknown>): Lesson {
     startsAt: String(row.starts_at),
     durationMinutes: Number(row.duration_minutes),
     rateCents: Number(row.rate_cents),
-    status: row.status as Lesson["status"],
-    billingOverride: row.billing_override as Lesson["billingOverride"],
+    status: parseDbEnum(lessonStatusSchema, row.status, "lesson status"),
+    billingOverride: parseDbEnum(billingOverrideSchema, row.billing_override, "lesson billing_override"),
     notes: String(row.notes ?? ""),
     version: Number(row.version),
     syncRevision: Number(row.sync_revision),
@@ -92,9 +105,9 @@ function mapInvoice(row: InvoiceDatabaseRow): Invoice {
   return {
     id: String(row.id),
     number: row.number ? String(row.number) : null,
-    kind: row.kind as Invoice["kind"],
+    kind: parseDbEnum(invoiceKindSchema, row.kind, "invoice kind"),
     studentId: row.student_id ? String(row.student_id) : null,
-    status: row.status as Invoice["status"],
+    status: parseDbEnum(invoiceStatusSchema, row.status, "invoice status"),
     periodStart: String(row.period_start),
     periodEnd: String(row.period_end),
     recipientName: recipientSnapshot.name,
@@ -104,7 +117,7 @@ function mapInvoice(row: InvoiceDatabaseRow): Invoice {
     issuedAt: row.issued_at ? String(row.issued_at) : null,
     dueAt: row.due_at ? String(row.due_at) : null,
     voidReason: row.void_reason ? String(row.void_reason) : null,
-    documentFormat: row.document_format === "spreadsheet_v1" ? "spreadsheet_v1" : "legacy_pdf",
+    documentFormat: parseDbEnum(invoiceDocumentFormatSchema, row.document_format, "invoice document_format"),
     pdfPath: row.pdf_path ? String(row.pdf_path) : null,
     xlsxPath: row.xlsx_path ? String(row.xlsx_path) : null,
     lines: (row.invoice_lines ?? [])
@@ -114,7 +127,7 @@ function mapInvoice(row: InvoiceDatabaseRow): Invoice {
         studentName: String(line.student_name),
         lessonDate: String(line.lesson_date),
         durationMinutes: Number(line.duration_minutes),
-        status: line.lesson_status as Lesson["status"],
+        status: parseDbEnum(lessonStatusSchema, line.lesson_status, "invoice line lesson_status"),
         amountCents: Number(line.amount_cents),
       }))
       .sort((left: { lessonDate: string }, right: { lessonDate: string }) => left.lessonDate.localeCompare(right.lessonDate)),
@@ -164,13 +177,17 @@ export async function getLessons(options?: {
   to?: string;
   studentId?: string;
   limit?: number;
+  offset?: number;
 }): Promise<Lesson[]> {
+  const limit = options?.limit ?? 500;
+  const offset = options?.offset ?? 0;
   if (!isSupabaseConfigured()) {
-    return demoLessons
+    return [...demoLessons]
+      .sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.id.localeCompare(right.id))
       .filter((lesson) => !options?.studentId || lesson.studentId === options.studentId)
       .filter((lesson) => !options?.from || lesson.startsAt >= options.from)
       .filter((lesson) => !options?.to || lesson.startsAt <= options.to)
-      .slice(0, options?.limit ?? 500);
+      .slice(offset, offset + limit);
   }
   await requireApprovedUser();
   const supabase = await createClient();
@@ -179,13 +196,34 @@ export async function getLessons(options?: {
     .select("*, students(display_name)")
     .is("deleted_at", null)
     .order("starts_at", { ascending: true })
-    .limit(options?.limit ?? 500);
+    .order("id", { ascending: true });
+  if (options?.offset !== undefined) {
+    query = query.range(offset, offset + limit - 1);
+  } else {
+    query = query.limit(limit);
+  }
   if (options?.from) query = query.gte("starts_at", options.from);
   if (options?.to) query = query.lte("starts_at", options.to);
   if (options?.studentId) query = query.eq("student_id", options.studentId);
   const { data, error } = await query;
   if (error) throw error;
   return (data ?? []).map(mapLesson);
+}
+
+/** Page size for fetches that must be complete (invoice preview), unlike the capped default above. */
+export const INVOICE_PREVIEW_PAGE_SIZE = 500;
+
+/** Fetch every page until a short page arrives. A total that is an exact multiple costs one extra empty fetch. */
+export async function collectAllPages<T>(
+  fetchPage: (offset: number, limit: number) => Promise<T[]>,
+  pageSize = INVOICE_PREVIEW_PAGE_SIZE,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await fetchPage(offset, pageSize);
+    all.push(...page);
+    if (page.length < pageSize) return all;
+  }
 }
 
 export interface LessonHistoryCursor {
@@ -206,25 +244,29 @@ export function encodeLessonHistoryCursor(cursor: LessonHistoryCursor) {
   return Buffer.from(JSON.stringify(cursor)).toString("base64url");
 }
 
+const lessonHistoryCursorSchema = z.object({ startsAt: z.string(), id: z.string() });
+
 export function decodeLessonHistoryCursor(value: string): LessonHistoryCursor | null {
   if (value.length > lessonHistoryCursorMaxLength) return null;
   try {
-    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")) as Partial<LessonHistoryCursor>;
-    if (typeof parsed.startsAt !== "string"
-      || !lessonCursorTimestampPattern.test(parsed.startsAt)
-      || Number.isNaN(Date.parse(parsed.startsAt))
-      || typeof parsed.id !== "string"
-      || !lessonIdPattern.test(parsed.id)) return null;
-    return { startsAt: parsed.startsAt, id: parsed.id };
+    const parsed = lessonHistoryCursorSchema.safeParse(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
+    if (!parsed.success) return null;
+    if (!lessonCursorTimestampPattern.test(parsed.data.startsAt)
+      || Number.isNaN(Date.parse(parsed.data.startsAt))
+      || !lessonIdPattern.test(parsed.data.id)) return null;
+    return parsed.data;
   } catch {
     return null;
   }
 }
 
+// Only scheduled lessons are "upcoming": archiving a student deletes future
+// scheduled lessons but preserves future attended/no-show records, which must
+// not be presented as scheduled on the profile.
 export async function getUpcomingLessons(studentId: string, from: string, limit = 5): Promise<Lesson[]> {
   if (!isSupabaseConfigured()) {
     return demoLessons
-      .filter((lesson) => lesson.studentId === studentId && lesson.startsAt >= from)
+      .filter((lesson) => lesson.studentId === studentId && lesson.status === "scheduled" && lesson.startsAt >= from)
       .sort((left, right) => left.startsAt.localeCompare(right.startsAt) || left.id.localeCompare(right.id))
       .slice(0, limit);
   }
@@ -234,6 +276,7 @@ export async function getUpcomingLessons(studentId: string, from: string, limit 
     .from("lessons")
     .select("*, students(display_name)")
     .eq("student_id", studentId)
+    .eq("status", "scheduled")
     .is("deleted_at", null)
     .gte("starts_at", from)
     .order("starts_at", { ascending: true })
@@ -387,6 +430,35 @@ export async function getInvoice(id: string) {
   return data ? mapInvoice(data) : null;
 }
 
+export function toInvoiceLine(lesson: Lesson): InvoiceLine {
+  return {
+    lessonId: lesson.id,
+    studentName: lesson.studentName,
+    lessonDate: lesson.startsAt,
+    durationMinutes: lesson.durationMinutes,
+    status: lesson.status,
+    amountCents: lesson.rateCents,
+  };
+}
+
+/**
+ * DB rows for public.invoice_lines, mirroring the columns finalize_invoice inserts.
+ * Draft lines pass releasedAt: an active line (released_at null) claims the lesson, so
+ * storing preview lines as active would make finalize_invoice skip those lessons.
+ */
+export function buildInvoiceLineRows(invoiceId: string, lines: InvoiceLine[], releasedAt?: string) {
+  return lines.map((line) => ({
+    invoice_id: invoiceId,
+    lesson_id: line.lessonId,
+    student_name: line.studentName,
+    lesson_date: line.lessonDate,
+    duration_minutes: line.durationMinutes,
+    lesson_status: line.status,
+    amount_cents: line.amountCents,
+    ...(releasedAt ? { released_at: releasedAt } : {}),
+  }));
+}
+
 export async function getInvoicePreview(
   month: string,
   studentId?: string,
@@ -394,7 +466,11 @@ export async function getInvoicePreview(
 ) {
   const settings = settingsOverride ?? await getBusinessSettings();
   const period = getWorkspaceInvoicePeriod(month, settings.timezone);
-  const lessons = await getLessons({ from: period.start.toISOString(), to: period.end.toISOString(), studentId });
+  // Preview must cover the whole period like finalize_invoice, not getLessons' capped default.
+  const lessons = await collectAllPages((offset, limit) =>
+    getLessons({ from: period.start.toISOString(), to: period.end.toISOString(), studentId, limit, offset }),
+  );
   const eligible = getInvoiceEligibleLessons(lessons);
-  return { lessons: eligible, totalCents: calculateInvoiceTotal(eligible), period, settings };
+  const lines = eligible.map(toInvoiceLine);
+  return { lessons: eligible, lines, totalCents: calculateInvoiceTotal(eligible), period, settings };
 }

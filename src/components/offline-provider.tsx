@@ -28,7 +28,7 @@ export function useOffline() {
   return useContext(OfflineContext);
 }
 
-export function OfflineProvider({ children, userId = "demo", isBootstrapAdmin = false }: { children: React.ReactNode; userId?: string; isBootstrapAdmin?: boolean }) {
+export function OfflineProvider({ children, userId = "demo" }: { children: React.ReactNode; userId?: string }) {
   const online = useSyncExternalStore(subscribeToConnection, connectionSnapshot, serverConnectionSnapshot);
   const [pending, setPending] = useState(0);
   const [syncing, setSyncing] = useState(false);
@@ -75,7 +75,7 @@ export function OfflineProvider({ children, userId = "demo", isBootstrapAdmin = 
         });
       }
       if (!active) return;
-      await prepareOfflineUser(userId, isBootstrapAdmin);
+      await prepareOfflineUser(userId);
       if (!active) return;
       // Signing out removes every TeachNotes cache. Re-prime only the neutral
       // shell when this account next opens the authenticated application.
@@ -88,7 +88,7 @@ export function OfflineProvider({ children, userId = "demo", isBootstrapAdmin = 
       setReady(true);
     })().catch(() => {});
     return () => { active = false; };
-  }, [isBootstrapAdmin, userId]);
+  }, [userId]);
 
   useEffect(() => {
     const onFocus = () => void syncNow();
