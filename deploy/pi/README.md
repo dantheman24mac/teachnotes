@@ -173,7 +173,7 @@ Keep the remotely managed Tunnel rules in this order:
 The demo DNS record is a proxied CNAME to the same Tunnel UUID. The demo
 container still has no access to the `teachnotes` production Docker network.
 
-## Local-only backups
+## Backups
 
 `backup.sh` creates a timestamped PostgreSQL custom-format dump, archives invoice Storage (including both Excel and PDF invoice artifacts) and writes checksums. Backups are not deleted automatically:
 
@@ -182,4 +182,12 @@ sudo install -d -m 700 -o dantheman -g dantheman /srv/teachnotes/backups
 /home/dantheman/code/teachnotes/deploy/pi/backup.sh
 ```
 
-Schedule it with a systemd timer or cron only after running it once and testing a restore. These backups remain vulnerable to loss of the Pi or its disk; moving one encrypted copy off-device is a later hardening step.
+A backup on the same disk as the database does not survive disk failure, so set `BACKUP_RSYNC_TARGET` to copy each backup off the Pi (a NAS, another host over SSH, or an off-site rsync target) immediately after it is written:
+
+```bash
+BACKUP_RSYNC_TARGET="nas:/srv/teachnotes-backups" /home/dantheman/code/teachnotes/deploy/pi/backup.sh
+```
+
+Without `BACKUP_RSYNC_TARGET` the script warns that the backup is local-only. The copied directory keeps the timestamped name and its `SHA256SUMS` file, so a restore can verify integrity before use; encrypt the off-device copy at rest if the target is not on a trusted network.
+
+Schedule it with a systemd timer or cron only after running it once and testing a restore, including a restore from the off-device copy.

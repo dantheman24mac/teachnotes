@@ -67,7 +67,11 @@ describe("student lesson history queries", () => {
     mocks.lessons.push(
       lesson(61, "2026-09-06T10:00:00.000Z"),
       lesson(62, "2026-09-05T11:00:00.000Z"),
+      // Future attended lessons are preserved records, not upcoming scheduled ones.
+      lesson(63, "2026-09-07T11:00:00.000Z"),
     );
+    mocks.lessons.at(-3)!.status = "scheduled";
+    mocks.lessons.at(-2)!.status = "scheduled";
 
     const [upcoming, history] = await Promise.all([
       getUpcomingLessons(studentId, now.toISOString()),
