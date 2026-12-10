@@ -3,10 +3,4 @@
 
 alter table public.lesson_series
   add constraint lesson_series_weekdays_range
-  check (
-    cardinality(weekdays) > 0
-    and not exists (
-      select 1 from unnest(weekdays) as weekday
-      where weekday < 0 or weekday > 6
-    )
-  );
+  check (weekdays <@ array[0, 1, 2, 3, 4, 5, 6]::smallint[]);
