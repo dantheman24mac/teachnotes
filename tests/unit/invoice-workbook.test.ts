@@ -86,6 +86,36 @@ describe("invoice workbook", () => {
     expect(sheet!.views[0]).toMatchObject({ state: "frozen", ySplit: 16, showGridLines: false });
   });
 
+  it("neutralises spreadsheet formula injection in text cells", async () => {
+    const buffer = await buildInvoiceWorkbook(invoiceFixture({
+      tutorSnapshot: {
+        ...tutorSnapshot,
+        tutorName: "=HYPERLINK(\"https://evil.test\",\"click\")",
+        tutorEmail: "@evil",
+        tutorPhone: "+27 82 000 0000",
+        tutorAddress: "\t-2+2",
+      },
+      recipientSnapshot: { name: "-SUM(A1:A9)", email: "=evil", address: "+evil" },
+      lines: [
+        { lessonId: "x", studentName: "=EvilStudent", lessonDate: "2026-07-20T10:00:00.000Z", durationMinutes: 60, status: "attended", amountCents: 10000 },
+      ],
+      totalCents: 10000,
+    }));
+
+    const parsed = new ExcelJS.Workbook();
+    await parsed.xlsx.load(buffer as unknown as Parameters<typeof parsed.xlsx.load>[0]);
+    const sheet = parsed.getWorksheet("Invoice");
+    expect(sheet).toBeDefined();
+    expect(sheet!.getCell("B4").value).toBe("'=HYPERLINK(\"https://evil.test\",\"click\")");
+    expect(sheet!.getCell("B5").value).toBe("'@evil");
+    expect(sheet!.getCell("B6").value).toBe("'+27 82 000 0000");
+    expect(sheet!.getCell("B7").value).toBe("'-2+2");
+    expect(sheet!.getCell("B10").value).toBe("'-SUM(A1:A9)");
+    expect(sheet!.getCell("A17").value).toBe("'=EvilStudent\n1 hour");
+    // The workbook's own intentional formulas stay formulas.
+    expect(sheet!.getCell("E17").value).toEqual({ formula: "C17*D17", result: 100 });
+  });
+
   it("rejects mismatched totals and sanitizes download names", async () => {
     await expect(buildInvoiceWorkbook(invoiceFixture({ totalCents: 1 }))).rejects.toThrow("does not match invoice total");
     expect(invoiceArtifactBaseName(invoiceFixture({ number: "INV 2026 / 7" }))).toBe("INV-2026-7");

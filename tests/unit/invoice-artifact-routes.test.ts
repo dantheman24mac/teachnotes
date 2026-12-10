@@ -2,9 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Invoice } from "@/lib/types";
 
 const mocks = vi.hoisted(() => ({
+  convertInvoiceWorkbookToPdf: vi.fn(),
   download: vi.fn(),
   getInvoice: vi.fn(),
-  renderInvoicePdf: vi.fn(),
   requireApprovedUser: vi.fn(),
 }));
 
@@ -13,7 +13,7 @@ vi.mock("@/lib/auth", () => ({
   requireApprovedUser: mocks.requireApprovedUser,
 }));
 vi.mock("@/lib/data", () => ({ getInvoice: mocks.getInvoice }));
-vi.mock("@/lib/invoice-pdf", () => ({ renderInvoicePdf: mocks.renderInvoicePdf }));
+vi.mock("@/lib/invoice-artifacts", () => ({ convertInvoiceWorkbookToPdf: mocks.convertInvoiceWorkbookToPdf }));
 vi.mock("@/lib/supabase/server", () => ({
   isSupabaseConfigured: () => true,
   createClient: async () => ({ storage: { from: () => ({ download: mocks.download }) } }),
@@ -75,15 +75,47 @@ describe("invoice artifact download routes", () => {
     expect((await getPdf(new Request("https://example.test"), { params: Promise.resolve({ id: "11111111-1111-4111-8111-111111111111" }) })).status).toBe(409);
   });
 
-  it("uses the immutable tutor snapshot for a legacy PDF fallback", async () => {
-    const invoice = invoiceFixture({ documentFormat: "legacy_pdf", pdfPath: null, xlsxPath: null });
-    mocks.getInvoice.mockResolvedValue(invoice);
-    mocks.renderInvoicePdf.mockResolvedValue(Buffer.from("legacy-pdf"));
+  it("serves the stored PDF for a legacy invoice when one exists", async () => {
+    mocks.getInvoice.mockResolvedValue(invoiceFixture({ documentFormat: "legacy_pdf", xlsxPath: null }));
+    mocks.download.mockResolvedValue({ data: new Blob(["stored-pdf"]), error: null });
 
-    const response = await getPdf(new Request("https://example.test"), { params: Promise.resolve({ id: invoice.id }) });
+    const response = await getPdf(new Request("https://example.test"), { params: Promise.resolve({ id: "11111111-1111-4111-8111-111111111111" }) });
 
     expect(response.status).toBe(200);
-    expect(mocks.renderInvoicePdf).toHaveBeenCalledWith(invoice, invoice.tutorSnapshot);
     expect(response.headers.get("content-disposition")).toBe('attachment; filename="INV-2026-0007.pdf"');
+    expect(mocks.download).toHaveBeenCalledWith("owner/invoice/INV-2026-0007.pdf");
+    expect(mocks.convertInvoiceWorkbookToPdf).not.toHaveBeenCalled();
+  });
+
+  it("regenerates the PDF from the stored workbook via LibreOffice when pdf_path is missing but xlsx_path exists", async () => {
+    mocks.getInvoice.mockResolvedValue(invoiceFixture({ documentFormat: "legacy_pdf", pdfPath: null }));
+    mocks.download.mockResolvedValue({ data: new Blob(["xlsx-bytes"]), error: null });
+    mocks.convertInvoiceWorkbookToPdf.mockResolvedValue(Buffer.from("%PDF-regenerated"));
+
+    const response = await getPdf(new Request("https://example.test"), { params: Promise.resolve({ id: "11111111-1111-4111-8111-111111111111" }) });
+
+    expect(response.status).toBe(200);
+    expect(mocks.download).toHaveBeenCalledWith("owner/invoice/INV-2026-0007.xlsx");
+    expect(mocks.convertInvoiceWorkbookToPdf).toHaveBeenCalledWith(Buffer.from("xlsx-bytes"));
+    expect(Buffer.from(await response.arrayBuffer()).toString()).toBe("%PDF-regenerated");
+  });
+
+  it("returns 409 for a legacy invoice with neither stored PDF nor workbook", async () => {
+    mocks.getInvoice.mockResolvedValue(invoiceFixture({ documentFormat: "legacy_pdf", pdfPath: null, xlsxPath: null }));
+
+    const response = await getPdf(new Request("https://example.test"), { params: Promise.resolve({ id: "11111111-1111-4111-8111-111111111111" }) });
+
+    expect(response.status).toBe(409);
+    expect(mocks.convertInvoiceWorkbookToPdf).not.toHaveBeenCalled();
+  });
+
+  it("reports a missing stored PDF object as unavailable instead of rendering one", async () => {
+    mocks.getInvoice.mockResolvedValue(invoiceFixture({ documentFormat: "legacy_pdf" }));
+    mocks.download.mockResolvedValue({ data: null, error: new Error("missing") });
+
+    const response = await getPdf(new Request("https://example.test"), { params: Promise.resolve({ id: "11111111-1111-4111-8111-111111111111" }) });
+
+    expect(response.status).toBe(503);
+    expect(mocks.convertInvoiceWorkbookToPdf).not.toHaveBeenCalled();
   });
 });
