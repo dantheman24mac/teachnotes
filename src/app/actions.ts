@@ -5,21 +5,13 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireApprovedUser } from "@/lib/auth";
-import { getBusinessSettings, getInvoice, getInvoicePreview, getStudent } from "@/lib/data";
+import { buildInvoiceLineRows, getBusinessSettings, getInvoice, getInvoicePreview, getStudent } from "@/lib/data";
 import { generateInvoiceArtifacts, INVOICE_ARTIFACT_MIME } from "@/lib/invoice-artifacts";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { Invoice } from "@/lib/types";
 
 async function requireUser() {
   return (await requireApprovedUser()).user;
-}
-
-export async function signOut() {
-  if (isSupabaseConfigured()) {
-    const supabase = await createClient();
-    await supabase.auth.signOut();
-  }
-  redirect("/login");
 }
 
 const studentProfileSchema = z.object({
@@ -34,8 +26,36 @@ const studentSchema = studentProfileSchema.extend({
   defaultRateRand: z.coerce.number().min(0),
 });
 
+const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Use a month in YYYY-MM format");
+
+function isValidTimezone(value: string) {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const settingsSchema = z.object({
+  tutorName: z.string().trim().max(200).default(""),
+  tutorEmail: z.string().trim().email().or(z.literal("")).default(""),
+  tutorPhone: z.string().trim().max(200).default(""),
+  tutorAddress: z.string().trim().max(2000).default(""),
+  defaultPayerName: z.string().trim().max(200).default(""),
+  defaultPayerEmail: z.string().trim().email().or(z.literal("")).default(""),
+  defaultPayerAddress: z.string().trim().max(2000).default(""),
+  paymentTermsDays: z.coerce.number().int().min(0).max(365),
+  bankDetails: z.string().trim().max(2000).default(""),
+  // Mirrors the business_settings check: ^[A-Za-z0-9-]+$ (no length cap in the DB).
+  invoicePrefix: z.string().trim().regex(/^[A-Za-z0-9-]+$/, "Use letters, numbers and hyphens only"),
+  timezone: z.string().trim().refine(isValidTimezone, "Choose a valid timezone"),
+});
+
 export type StudentArchiveState = { message: string };
 export type StudentProfileState = { message: string };
+export type CreateStudentState = { message: string };
+export type SettingsState = { message: string };
 export type StudentDefaultsState = {
   status: "idle" | "success" | "error";
   message: string;
@@ -50,10 +70,12 @@ function revalidateStudentPaths(studentId: string) {
   revalidatePath("/lessons/[id]", "page");
 }
 
-export async function createStudent(formData: FormData) {
-  if (!isSupabaseConfigured()) { revalidatePath("/students"); return; }
+export async function createStudent(_previousState: CreateStudentState, formData: FormData): Promise<CreateStudentState> {
+  if (!isSupabaseConfigured()) return { message: "Student creation is unavailable in the portfolio demo." };
+  const parsed = studentSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { message: "Enter a student name between 2 and 200 characters, a valid billing email, a duration from 15 to 240 minutes and a valid lesson amount." };
   const user = await requireUser();
-  const values = studentSchema.parse(Object.fromEntries(formData));
+  const values = parsed.data;
   const supabase = await createClient();
   const { error } = await supabase.from("students").insert({
     owner_id: user.id,
@@ -64,8 +86,9 @@ export async function createStudent(formData: FormData) {
     default_duration_minutes: values.defaultDurationMinutes,
     default_rate_cents: Math.round(values.defaultRateRand * 100),
   });
-  if (error) throw error;
+  if (error) return { message: "We couldn’t add this student. Nothing was changed." };
   revalidatePath("/students");
+  return { message: "" };
 }
 
 export async function updateStudent(_previousState: StudentProfileState, formData: FormData): Promise<StudentProfileState> {
@@ -156,14 +179,17 @@ export async function updateStudentDefaults(_previousState: StudentDefaultsState
   return { status: "success", message: applyFuture ? "Defaults and future scheduled lessons saved." : "Lesson defaults saved." };
 }
 
-export async function saveSettings(formData: FormData) {
-  if (!isSupabaseConfigured()) { revalidatePath("/settings"); return; }
+export async function saveSettings(_previousState: SettingsState, formData: FormData): Promise<SettingsState> {
+  if (!isSupabaseConfigured()) return { message: "Settings cannot be changed in the portfolio demo." };
+  const parsed = settingsSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { message: "We couldn’t save these settings. Check the emails, field lengths, payment terms (0 to 365 days), invoice prefix and timezone, then try again. Nothing was changed." };
   const user = await requireUser();
   const supabase = await createClient();
-  const values = Object.fromEntries(formData);
-  const { error } = await supabase.from("business_settings").upsert({ owner_id: user.id, tutor_name: values.tutorName, tutor_email: values.tutorEmail, tutor_phone: values.tutorPhone, tutor_address: values.tutorAddress, default_payer_name: values.defaultPayerName, default_payer_email: values.defaultPayerEmail, default_payer_address: values.defaultPayerAddress, payment_terms_days: Number(values.paymentTermsDays), bank_details: values.bankDetails, invoice_prefix: values.invoicePrefix, timezone: values.timezone }, { onConflict: "owner_id" });
-  if (error) throw error;
+  const values = parsed.data;
+  const { error } = await supabase.from("business_settings").upsert({ owner_id: user.id, tutor_name: values.tutorName, tutor_email: values.tutorEmail, tutor_phone: values.tutorPhone, tutor_address: values.tutorAddress, default_payer_name: values.defaultPayerName, default_payer_email: values.defaultPayerEmail, default_payer_address: values.defaultPayerAddress, payment_terms_days: values.paymentTermsDays, bank_details: values.bankDetails, invoice_prefix: values.invoicePrefix, timezone: values.timezone }, { onConflict: "owner_id" });
+  if (error) return { message: "We couldn’t save these settings. Nothing was changed." };
   revalidatePath("/settings");
+  return { message: "Settings saved." };
 }
 
 async function storeInvoiceArtifacts(userId: string, invoice: Invoice) {
@@ -207,7 +233,7 @@ async function storeImmutableInvoiceArtifact(
 export async function finalizeInvoice(formData: FormData) {
   if (!isSupabaseConfigured()) { redirect("/invoices"); }
   const user = await requireUser();
-  const month = z.string().regex(/^\d{4}-\d{2}$/).parse(formData.get("month"));
+  const month = monthSchema.parse(formData.get("month"));
   const kind = z.enum(["consolidated", "student"]).parse(formData.get("kind"));
   const studentIdValue = String(formData.get("studentId") ?? "");
   const studentId = kind === "student" ? z.string().uuid().parse(studentIdValue) : undefined;
@@ -221,7 +247,7 @@ export async function finalizeInvoice(formData: FormData) {
   const invoiceId = z.string().uuid().parse(data);
   let artifactFailed = false;
   try {
-    const invoice = await getInvoice(invoiceId) as Invoice;
+    const invoice = await getInvoice(invoiceId);
     if (!invoice) throw new Error("Finalized invoice could not be reloaded");
     await storeInvoiceArtifacts(user.id, invoice);
   } catch (artifactError) {
@@ -236,12 +262,12 @@ export async function finalizeInvoice(formData: FormData) {
 export async function saveDraftInvoice(formData: FormData) {
   if (!isSupabaseConfigured()) redirect("/invoices");
   const user = await requireUser();
-  const month = z.string().regex(/^\d{4}-\d{2}$/).parse(formData.get("month"));
+  const month = monthSchema.parse(formData.get("month"));
   const kind = z.enum(["consolidated", "student"]).parse(formData.get("kind"));
   const rawStudentId = String(formData.get("studentId") ?? "");
   const studentId = kind === "student" ? z.string().uuid().parse(rawStudentId) : undefined;
   const settings = await getBusinessSettings();
-  const [{ totalCents, period }, student] = await Promise.all([
+  const [{ totalCents, period, lines }, student] = await Promise.all([
     getInvoicePreview(month, studentId, settings),
     studentId ? getStudent(studentId, { includeArchived: true }) : Promise.resolve(null),
   ]);
@@ -251,6 +277,15 @@ export async function saveDraftInvoice(formData: FormData) {
   const supabase = await createClient();
   const { data, error } = await supabase.from("invoices").insert({ owner_id: user.id, kind, status: "draft", document_format: "spreadsheet_v1", student_id: studentId ?? null, period_start: period.start.toISOString(), period_end: period.end.toISOString(), tutor_snapshot: settings, recipient_snapshot: recipient, total_cents: totalCents }).select("id").single();
   if (error) throw error;
+  if (lines.length) {
+    // Released-at-now draft lines are a snapshot only; they must not claim the lessons.
+    const { error: linesError } = await supabase.from("invoice_lines").insert(buildInvoiceLineRows(data.id, lines, new Date().toISOString()));
+    if (linesError) {
+      // No transaction spans the two inserts, so remove the header instead of leaving a lineless draft.
+      await supabase.from("invoices").delete().eq("id", data.id).eq("owner_id", user.id);
+      throw linesError;
+    }
+  }
   redirect(`/invoices/${data.id}`);
 }
 
