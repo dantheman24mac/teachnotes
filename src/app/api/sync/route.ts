@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AuthorizationError, requireApprovedUser } from "@/lib/auth";
+import { mapLesson } from "@/lib/data";
 import { demoLessons } from "@/lib/demo-data";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { Lesson, SyncOperation, SyncRejection } from "@/lib/types";
@@ -19,10 +20,10 @@ function isLessonNotFound(error: { code: string; message: string }) {
   return error.code === "P0001" && error.message === "lesson not found";
 }
 
-function mapLesson(row: Record<string, unknown>): Lesson {
-  const student = row.students as { display_name?: string } | null;
-  return { id: String(row.id), studentId: String(row.student_id), studentName: student?.display_name ?? "Student", startsAt: String(row.starts_at), durationMinutes: Number(row.duration_minutes), rateCents: Number(row.rate_cents), status: row.status as Lesson["status"], billingOverride: row.billing_override as Lesson["billingOverride"], notes: String(row.notes ?? ""), version: Number(row.version), syncRevision: Number(row.sync_revision), invoiced: Boolean(row.invoiced_at) };
-}
+const applyOperationResultSchema = z.object({
+  status: z.enum(["applied", "conflict"]),
+  lesson: z.record(z.string(), z.unknown()),
+});
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
@@ -67,7 +68,9 @@ export async function POST(request: Request) {
       }
       return Response.json({ error: "Sync operation failed" }, { status: 500 });
     }
-    const result = data as { status: "applied" | "conflict"; lesson: Record<string, unknown> };
+    const parsedResult = applyOperationResultSchema.safeParse(data);
+    if (!parsedResult.success) return Response.json({ error: "Sync operation failed" }, { status: 500 });
+    const result = parsedResult.data;
     const lesson = mapLesson(result.lesson);
     if (result.status === "conflict") conflicts.push({ operation, serverLesson: lesson }); else applied.push({ operationId: operation.id, lesson });
   }
