@@ -1,5 +1,6 @@
 import { RRule, datetime } from "rrule";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
+import { z } from "zod";
 
 const weekdayMap = [
   RRule.SU,
@@ -34,6 +35,43 @@ export interface SeriesReplacement {
 }
 
 const localTimestampPattern = "yyyy-MM-dd'T'HH:mm:ss";
+
+const weekdaysSchema = z
+  .array(
+    z
+      .string()
+      .regex(/^\d+$/, "Weekdays must be whole numbers")
+      .transform(Number)
+      .pipe(z.number().int("Weekdays must be whole numbers").min(0).max(6)),
+  )
+  .min(1, "Choose at least one weekday")
+  .refine((weekdays) => new Set(weekdays).size === weekdays.length, "Each weekday can be selected only once");
+
+export function parseWeekdays(values: string[]): number[] {
+  const parsed = weekdaysSchema.safeParse(values);
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message ?? "Invalid weekdays");
+  }
+  return parsed.data;
+}
+
+const localDateTimePattern = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::(\d{2}))?$/;
+
+export function parseLocalDateTime(value: string, timezone: string): Date {
+  const match = localDateTimePattern.exec(value.trim());
+  if (!match) throw new Error("Enter a valid date and time");
+  const normalized = `${match[1]}T${match[2]}:${match[3] ?? "00"}`;
+  let date: Date;
+  try {
+    date = fromZonedTime(normalized, timezone);
+  } catch {
+    throw new Error("Enter a valid date and time");
+  }
+  if (Number.isNaN(date.getTime()) || formatInTimeZone(date, timezone, localTimestampPattern) !== normalized) {
+    throw new Error("Enter a valid date and time");
+  }
+  return date;
+}
 
 function localMilliseconds(value: string) {
   return Date.parse(`${value.replace(" ", "T").slice(0, 19)}Z`);

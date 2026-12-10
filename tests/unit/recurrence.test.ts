@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatInTimeZone } from "date-fns-tz";
-import { buildSeriesReplacement, expandSeries } from "@/lib/recurrence";
+import { buildSeriesReplacement, expandSeries, parseLocalDateTime, parseWeekdays } from "@/lib/recurrence";
 
 describe("recurring lesson expansion", () => {
   it("supports multiple weekdays and excluded dates", () => {
@@ -163,5 +163,49 @@ describe("recurring lesson expansion", () => {
 
     expect(dates.map((date) => formatInTimeZone(date, "America/New_York", "yyyy-MM-dd HH:mm")))
       .toEqual(["2027-03-07 02:30", "2027-03-21 02:30"]);
+  });
+});
+
+describe("parseWeekdays", () => {
+  it("accepts unique weekdays in range", () => {
+    expect(parseWeekdays(["0", "6"])).toEqual([0, 6]);
+    expect(parseWeekdays(["1", "3", "5"])).toEqual([1, 3, 5]);
+  });
+
+  it("rejects empty and invalid weekdays", () => {
+    expect(() => parseWeekdays([])).toThrow("Choose at least one weekday");
+    expect(() => parseWeekdays(["7"])).toThrow();
+    expect(() => parseWeekdays(["99"])).toThrow();
+    expect(() => parseWeekdays(["-1"])).toThrow("Weekdays must be whole numbers");
+    expect(() => parseWeekdays(["NaN"])).toThrow("Weekdays must be whole numbers");
+    expect(() => parseWeekdays(["1.5"])).toThrow("Weekdays must be whole numbers");
+    expect(() => parseWeekdays([""])).toThrow("Weekdays must be whole numbers");
+    expect(() => parseWeekdays(["Mon"])).toThrow("Weekdays must be whole numbers");
+  });
+
+  it("rejects duplicate weekdays", () => {
+    expect(() => parseWeekdays(["2", "2"])).toThrow("Each weekday can be selected only once");
+  });
+});
+
+describe("parseLocalDateTime", () => {
+  it("converts a workspace-local time to the right instant", () => {
+    expect(parseLocalDateTime("2027-01-06T15:30", "Africa/Johannesburg").toISOString()).toBe("2027-01-06T13:30:00.000Z");
+    expect(parseLocalDateTime("2027-01-06T15:30:45", "Africa/Johannesburg").toISOString()).toBe("2027-01-06T13:30:45.000Z");
+    expect(parseLocalDateTime("2027-01-06 15:30", "Africa/Johannesburg").toISOString()).toBe("2027-01-06T13:30:00.000Z");
+  });
+
+  it("rejects malformed and impossible local times", () => {
+    const timezone = "Africa/Johannesburg";
+    expect(() => parseLocalDateTime("not-a-date", timezone)).toThrow("Enter a valid date and time");
+    expect(() => parseLocalDateTime("", timezone)).toThrow("Enter a valid date and time");
+    expect(() => parseLocalDateTime("2026-02-30T10:00", timezone)).toThrow("Enter a valid date and time");
+    expect(() => parseLocalDateTime("2026-13-01T10:00", timezone)).toThrow("Enter a valid date and time");
+    expect(() => parseLocalDateTime("2026-01-01T25:00", timezone)).toThrow("Enter a valid date and time");
+    expect(() => parseLocalDateTime("2026-01-01", timezone)).toThrow("Enter a valid date and time");
+  });
+
+  it("rejects a local time skipped by a daylight-saving jump", () => {
+    expect(() => parseLocalDateTime("2027-03-14T02:30", "America/New_York")).toThrow("Enter a valid date and time");
   });
 });
