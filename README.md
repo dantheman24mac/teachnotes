@@ -62,8 +62,8 @@ For fast UI work without authentication or a running backend, stop Supabase, rem
 npm run dev          # Next.js development server
 npm run build        # production standalone build
 npm run lint         # ESLint
-npm test             # pricing and recurrence unit tests
-npm run test:e2e     # desktop/mobile browser workflows
+npm test             # unit tests
+npm run test:e2e     # desktop/mobile browser workflows (authenticated suites need a Supabase environment)
 npm run db:reset     # rebuild local database from migrations
 npm run env:local    # refresh .env.local from Supabase status
 npm run auth:create-owner # find-or-create and promote the protected administrator
@@ -102,7 +102,7 @@ See [Workflow reliability handoff](docs/workflow-reliability.md) for the current
 - Application approval checks and PostgreSQL Row Level Security both enforce workspace isolation.
 - Invoice Excel and PDF objects are private and scoped to the authenticated owner. Existing legacy PDFs remain unchanged; new files are generated from finalized snapshots.
 - A nonce-based Content Security Policy, HSTS, clickjacking protection, MIME sniffing protection and a restrictive Permissions Policy are applied at the web layer.
-- CI runs linting, type checks, unit tests and a production build. CodeQL, Dependabot, GitGuardian and GitHub secret scanning cover the public repository.
+- CI runs linting, type checks, unit tests, a dependency audit and a production build, plus the database SQL suites, the credential-free demo browser workflow and the invoice LibreOffice conversion test. The authenticated Supabase browser suites still require a configured disposable environment with secrets. CodeQL, Dependabot, GitGuardian and GitHub secret scanning cover the public repository.
 
 See [Security architecture](docs/security-architecture.md) for the trust boundaries, demo isolation and reporting process. Please report vulnerabilities privately using [GitHub Security Advisories](https://github.com/dantheman24mac/teachnotes/security/advisories/new), not a public issue.
 
