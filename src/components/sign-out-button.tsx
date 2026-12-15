@@ -1,56 +1,70 @@
 "use client";
 
 import { LogOut } from "lucide-react";
-import { useState } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { useState, useTransition } from "react";
+import { signOut } from "@/app/login/actions";
 import { activeOfflineUserId, clearOfflineData, pendingCount } from "@/lib/offline";
-import { createClient } from "@/lib/supabase/client";
 
 export function SignOutButton() {
-  const [unsynced, setUnsynced] = useState<number | null>(null);
+  const [warning, setWarning] = useState("");
+  const [error, setError] = useState("");
+  const [pending, startTransition] = useTransition();
 
-  async function clearAndSignOut() {
-    await Promise.allSettled([
-      clearOfflineData(),
-      "caches" in window
-        ? caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("teachnotes-")).map((key) => caches.delete(key))))
-        : Promise.resolve(),
-    ]);
-    await createClient()?.auth.signOut().catch(() => undefined);
-    window.location.assign("/login");
-  }
-
-  async function requestSignOut() {
-    const userId = activeOfflineUserId();
-    let count = 0;
-    if (userId) {
-      try {
-        count = await pendingCount(userId);
-      } catch {
-        count = 0;
+  function requestSignOut(discard = false) {
+    setError("");
+    startTransition(async () => {
+      if (!discard) {
+        try {
+          const userId = activeOfflineUserId();
+          const count = userId ? await pendingCount(userId) : 0;
+          if (count > 0) {
+            setWarning(`${count} unsynced edit${count === 1 ? "" : "s"} on this device will be lost if you sign out now.`);
+            return;
+          }
+        } catch {
+          setWarning("Could not check for unsynced edits. Signing out may discard them.");
+          return;
+        }
       }
-    }
-    if (count > 0) {
-      setUnsynced(count);
-      return;
-    }
-    await clearAndSignOut();
+
+      setWarning("");
+      await Promise.allSettled([
+        clearOfflineData(),
+        "caches" in window
+          ? caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("teachnotes-")).map((key) => caches.delete(key))))
+          : Promise.resolve(),
+      ]);
+      try {
+        const result = await signOut();
+        setError(result.message);
+      } catch (cause) {
+        unstable_rethrow(cause);
+        setError("Could not confirm sign-out. Check your connection and try again.");
+      }
+    });
   }
 
-  if (unsynced !== null) {
+  if (warning) {
     return (
       <span>
-        <span className="form-error" role="alert">
-          {unsynced} unsynced edit{unsynced === 1 ? "" : "s"} on this device will be lost if you sign out now.
-        </span>{" "}
-        <button className="danger-button" onClick={() => void clearAndSignOut()} type="button">
+        <span className="form-error" role="alert">{warning}</span>{" "}
+        <button className="danger-button" disabled={pending} onClick={() => requestSignOut(true)} type="button">
           Sign out anyway
         </button>{" "}
-        <button className="button-secondary" onClick={() => setUnsynced(null)} type="button">
+        <button className="button-secondary" disabled={pending} onClick={() => setWarning("")} type="button">
           Stay signed in
         </button>
       </span>
     );
   }
 
-  return <button onClick={() => void requestSignOut()} type="button"><LogOut size={16} /> Sign out and clear this device</button>;
+  return (
+    <>
+      {error && <span className="form-error" role="alert">{error}</span>}
+      <button disabled={pending} onClick={() => requestSignOut()} type="button">
+        <LogOut size={16} /> {pending ? "Signing out…" : "Sign out and clear this device"}
+      </button>
+    </>
+  );
 }
