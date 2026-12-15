@@ -1,6 +1,6 @@
 "use server";
 
-import { redirect } from "next/navigation";
+import { redirect, RedirectType } from "next/navigation";
 import { z } from "zod";
 import { getAccountContext } from "@/lib/auth";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
@@ -46,4 +46,12 @@ export async function signInWithPassword(
 
   if (error) return { message: "Invalid email or password.", resetTurnstile: _previousState.resetTurnstile + 1 };
   redirect(destinationFor(await getAccountContext()));
+}
+
+export async function signOut() {
+  const supabase = await createClient();
+  const { error } = await supabase.auth.signOut({ scope: "local" });
+  if (error) return { message: "Sign-out failed. Please try again before leaving this device." };
+
+  redirect("/login", RedirectType.replace);
 }
