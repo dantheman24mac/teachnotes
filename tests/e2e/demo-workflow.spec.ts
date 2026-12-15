@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { type BrowserContext, type Page, expect, test } from "@playwright/test";
 
 test.describe.configure({ mode: "serial" });
 
@@ -110,7 +110,7 @@ test("calendar weekday controls have isolated accessible hit areas", async ({ pa
   ))).toEqual(["1", "2", "4"]);
 });
 
-test("today remains readable after the network drops", async ({ page, context }) => {
+async function openOfflineAgenda(page: Page, context: BrowserContext) {
   await page.goto("/today");
   await page.waitForLoadState("networkidle");
   await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistrations()).length)).toBeGreaterThan(0);
@@ -122,5 +122,58 @@ test("today remains readable after the network drops", async ({ page, context })
   await context.setOffline(true);
   await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.getByRole("heading", { name: "Today’s agenda" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Liam Jacobs" })).toBeVisible();
+}
+
+test("reconnect syncs offline attendance and notes through the signed-in app", async ({ page, context }) => {
+  await openOfflineAgenda(page, context);
+  const lesson = page.getByRole("article").filter({ hasText: "Liam Jacobs" });
+  await lesson.getByRole("button", { name: "Attended" }).click();
+  const note = lesson.getByRole("textbox");
+  await note.fill("Practise factoring");
+  await note.blur();
+  await expect(page.locator("#pending")).toHaveText("2 edits waiting");
+
+  const sync = page.waitForResponse((response) => response.url().endsWith("/api/sync") && response.request().method() === "POST");
   await context.setOffline(false);
+  const response = await sync;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON().operations).toMatchObject([
+    { patch: { status: "attended" } },
+    { patch: { notes: "Practise factoring" } },
+  ]);
+  await expect(page.getByRole("button", { name: "Connection and synchronization status" })).toContainText("Synced");
+  await expect(lesson.getByText("Practise factoring")).toBeVisible();
+  await expect(lesson.getByRole("button", { name: "Attended" })).toHaveAttribute("aria-pressed", "true");
+});
+
+test("reconnecting protects a draft until the teacher finishes editing", async ({ page, context }) => {
+  await openOfflineAgenda(page, context);
+  const note = page.getByRole("textbox").first();
+  await note.fill("x".repeat(20_001));
+  await context.setOffline(false);
+  await expect(page.getByRole("status")).toContainText("Finish editing");
+  await expect(note).toHaveValue("x".repeat(20_001));
+  await note.fill("Updated after reconnecting");
+  await note.blur();
+  await expect(page.getByText("Updated after reconnecting")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connection and synchronization status" })).toContainText("Synced");
+});
+
+test("an unavailable server leaves offline edits available for manual retry", async ({ page, context }) => {
+  await openOfflineAgenda(page, context);
+  const lesson = page.getByRole("article").filter({ hasText: "Liam Jacobs" });
+  await lesson.getByRole("button", { name: "Attended" }).click();
+  await expect(page.locator("#pending")).toHaveText("1 edit waiting");
+
+  await page.route("**/api/health", route => route.fulfill({ status: 503 }));
+  await context.setOffline(false);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await expect(page.getByRole("status")).toContainText("Can't reach TeachNotes");
+  await expect(page.locator("#pending")).toHaveText("1 edit waiting");
+
+  await page.unroute("**/api/health");
+  await page.getByRole("button", { name: "Try reconnecting" }).click();
+  await expect(page.getByRole("button", { name: "Connection and synchronization status" })).toContainText("Synced");
+  await expect(lesson.getByRole("button", { name: "Attended" })).toHaveAttribute("aria-pressed", "true");
 });
