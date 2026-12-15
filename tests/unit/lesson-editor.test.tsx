@@ -78,20 +78,24 @@ describe("LessonEditor", () => {
 });
 
 describe("visibleTodayLessons", () => {
-  it("does not restore a moved or deleted cached lesson while online", () => {
-    const now = new Date("2026-09-07T12:00:00.000Z");
+  const agenda = {
+    start: Date.parse("2026-09-07T00:00:00Z"),
+    end: Date.parse("2026-09-08T00:00:00Z"),
+    fetchedAt: Date.parse("2026-09-07T12:00:00Z"),
+  };
+
+  it("uses the same refreshed schedule regardless of connection status", () => {
     const cached = [initialLesson, { ...initialLesson, id: "33333333-3333-4333-8333-333333333333", studentName: "Moved student" }];
 
-    expect(visibleTodayLessons(cached, [initialLesson], true, "UTC", now)).toEqual([initialLesson]);
-    expect(visibleTodayLessons(cached, [initialLesson], false, "UTC", now)).toEqual(cached);
+    expect(visibleTodayLessons(cached, [initialLesson], agenda)).toEqual([initialLesson]);
+    expect(visibleTodayLessons(cached, [], agenda)).toEqual([]);
   });
 
   it("sorts visible lessons by start time then id", () => {
-    const now = new Date("2026-09-07T12:00:00.000Z");
     const late = { ...initialLesson, id: "33333333-3333-4333-8333-333333333333", startsAt: "2026-09-07T12:00:00.000Z" };
     const earlyB = { ...initialLesson, id: "22222222-2222-4222-8222-222222222222", startsAt: "2026-09-07T10:00:00.000Z" };
     const earlyA = { ...initialLesson, startsAt: "2026-09-07T10:00:00.000Z" };
 
-    expect(visibleTodayLessons([late, earlyB, earlyA], [], false, "UTC", now).map((lesson) => lesson.id)).toEqual([earlyA.id, earlyB.id, late.id]);
+    expect(visibleTodayLessons([late, earlyB, earlyA], [earlyA, earlyB, late], agenda).map((lesson) => lesson.id)).toEqual([earlyA.id, earlyB.id, late.id]);
   });
 });

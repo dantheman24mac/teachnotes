@@ -3,9 +3,9 @@
 import { Check, ChevronRight, Clock3, FileText, MoreHorizontal, UserRoundCheck, UserRoundX } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { cacheLessons, getCachedLessons, queueLessonPatch } from "@/lib/offline";
+import { type AgendaSnapshot, cacheLessons, getCachedLessons, queueLessonPatch } from "@/lib/offline";
 import { formatZar, STATUS_LABELS, isBillable } from "@/lib/domain";
-import { formatInWorkspaceTime, getWorkspaceDateKey } from "@/lib/timezone";
+import { formatInWorkspaceTime } from "@/lib/timezone";
 import type { Lesson, LessonStatus } from "@/lib/types";
 import { StatusChip } from "./status-chip";
 import { useOffline } from "./offline-provider";
@@ -14,6 +14,7 @@ const statuses: LessonStatus[] = ["attended", "no_show", "canceled_rescheduled"]
 const inlineStatuses: LessonStatus[] = ["attended", "no_show"];
 
 type Props = {
+  agenda: AgendaSnapshot;
   initialLessons: Lesson[];
   monthEarnings: number;
   completedCount: number;
@@ -21,15 +22,17 @@ type Props = {
   timezone: string;
 };
 
-export function visibleTodayLessons(cached: Lesson[], initialLessons: Lesson[], online: boolean, timezone: string, now = new Date()) {
-  const today = getWorkspaceDateKey(now, timezone);
-  const onlineLessonIds = new Set(initialLessons.map((lesson) => lesson.id));
+export function visibleTodayLessons(cached: Lesson[], initialLessons: Lesson[], agenda: AgendaSnapshot) {
+  const scheduledIds = new Set(initialLessons.map((lesson) => lesson.id));
   return cached
-    .filter((lesson) => getWorkspaceDateKey(lesson.startsAt, timezone) === today && (!online || onlineLessonIds.has(lesson.id)))
+    .filter((lesson) => {
+      const start = Date.parse(lesson.startsAt);
+      return start >= agenda.start && start < agenda.end && scheduledIds.has(lesson.id);
+    })
     .sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
 }
 
-export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, completedCount, billableCount, timezone }: Props) {
+export function TimezoneAwareTodayAgenda({ agenda, initialLessons, monthEarnings, completedCount, billableCount, timezone }: Props) {
   const [lessons, setLessons] = useState(initialLessons);
   const [editing, setEditing] = useState<string | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
@@ -39,13 +42,13 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
 
   const loadCachedLessons = useCallback(async () => {
     const cached = await getCachedLessons(userId);
-    setLessons(visibleTodayLessons(cached, initialLessons, online, timezone));
-  }, [initialLessons, online, timezone, userId]);
+    setLessons(visibleTodayLessons(cached, initialLessons, agenda));
+  }, [agenda, initialLessons, userId]);
 
   useEffect(() => {
     if (!ready) return;
-    void cacheLessons(userId, initialLessons).then(loadCachedLessons);
-  }, [initialLessons, loadCachedLessons, ready, userId]);
+    void cacheLessons(userId, initialLessons, agenda).then(loadCachedLessons);
+  }, [agenda, initialLessons, loadCachedLessons, ready, userId]);
 
   useEffect(() => {
     if (!ready) return;
@@ -100,7 +103,7 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
   return (
     <>
       <div className="page-heading">
-        <div><p className="eyebrow">Your teaching day</p><h1>Today’s agenda</h1><p className="subtle">{formatInWorkspaceTime(new Date(), timezone, { weekday: "long", day: "numeric", month: "long" })}</p></div>
+        <div><p className="eyebrow">Your teaching day</p><h1>Today’s agenda</h1><p className="subtle">{formatInWorkspaceTime(agenda.fetchedAt, timezone, { weekday: "long", day: "numeric", month: "long" })}</p></div>
         <Link href="/calendar" className="button-secondary"><Clock3 size={17} /> View calendar</Link>
       </div>
       <section className="metric-grid" aria-label="Month overview">

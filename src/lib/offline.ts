@@ -137,9 +137,36 @@ export async function clearOfflineSessionMarker() {
   navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_ACTIVE_USER" });
 }
 
-export async function cacheLessons(userId: string, lessons: Lesson[]) {
+export interface AgendaSnapshot {
+  start: number;
+  end: number;
+  fetchedAt: number;
+}
+
+export async function cacheLessons(userId: string, lessons: Lesson[], agenda?: AgendaSnapshot) {
   const db = await database(userId);
-  const tx = db.transaction(["lessons", "serverLessons", "outbox"], "readwrite");
+  const tx = db.transaction(["lessons", "serverLessons", "outbox", "meta"], "readwrite");
+  // Only Today supplies a complete day. Detail pages update individual rows.
+  if (agenda) {
+    const key = "last-agenda-fetch";
+    const previous = await tx.objectStore("meta").get(key);
+    if (previous && Number(previous.value) >= agenda.fetchedAt) {
+      await tx.done;
+      return;
+    }
+
+    const present = new Set(lessons.map((lesson) => lesson.id));
+    for (const cached of await tx.objectStore("lessons").getAll()) {
+      const start = Date.parse(cached.startsAt);
+      if (start >= agenda.start && start < agenda.end && !present.has(cached.id)) {
+        // A moved lesson may still accept its queued edits. Leave the outbox intact.
+        await tx.objectStore("lessons").delete(cached.id);
+        await tx.objectStore("serverLessons").delete(cached.id);
+      }
+    }
+    await tx.objectStore("meta").put({ key, value: agenda.fetchedAt });
+  }
+
   const pending = await tx.objectStore("outbox").getAll();
   for (const lesson of lessons) {
     const storedServerLesson = await tx.objectStore("serverLessons").get(lesson.id);
@@ -231,9 +258,11 @@ export async function flushOutbox(userId: string) {
       if (!selected || candidate.syncRevision >= selected.syncRevision) serverLessons.set(candidate.id, candidate);
     }
     for (const [lessonId, serverLesson] of serverLessons) {
+      // An agenda refresh may have removed this entry while the request was in flight.
+      const cached = await tx.objectStore("lessons").get(lessonId);
+      if (!cached) continue;
       const storedServerLesson = await tx.objectStore("serverLessons").get(lessonId);
-      const cached = demoAcknowledgement ? await tx.objectStore("lessons").get(lessonId) : undefined;
-      const acknowledged = cached
+      const acknowledged = demoAcknowledgement
         ? { ...serverLesson, ...cached, version: Math.max(serverLesson.version, cached.version), syncRevision: Math.max(serverLesson.syncRevision, cached.syncRevision) }
         : serverLesson;
       const authoritative = storedServerLesson && storedServerLesson.syncRevision > acknowledged.syncRevision ? storedServerLesson : acknowledged;
