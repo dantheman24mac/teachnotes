@@ -1,6 +1,6 @@
 import "server-only";
 
-import { getBusinessSettings, getLessons } from "./data";
+import { collectAllPages, getBusinessSettings, getLessons } from "./data";
 import { calculateBillableTotal, isBillable } from "./domain";
 import { getWorkspaceDateKey, getWorkspaceDayBounds, getWorkspaceMonthBounds } from "./timezone";
 
@@ -9,10 +9,13 @@ export async function getTimezoneAwareTodayDashboard() {
   const settings = await getBusinessSettings();
   const day = getWorkspaceDayBounds(now, settings.timezone);
   const month = getWorkspaceMonthBounds(getWorkspaceDateKey(now, settings.timezone).slice(0, 7), settings.timezone);
-  const monthLessons = await getLessons({
+  const period = {
     from: month.start.toISOString(),
     to: new Date(month.end.getTime() - 1).toISOString(),
-  });
+  };
+  const monthLessons = await collectAllPages((offset, limit) =>
+    getLessons({ ...period, offset, limit }),
+  );
 
   return {
     todayLessons: monthLessons.filter((lesson) => {

@@ -172,6 +172,8 @@ export async function getStudent(id: string, options?: { includeArchived?: boole
   return data ? mapStudent(data) : null;
 }
 
+const LESSON_PAGE_SIZE = 500;
+
 export async function getLessons(options?: {
   from?: string;
   to?: string;
@@ -179,7 +181,7 @@ export async function getLessons(options?: {
   limit?: number;
   offset?: number;
 }): Promise<Lesson[]> {
-  const limit = options?.limit ?? 500;
+  const limit = options?.limit ?? LESSON_PAGE_SIZE;
   const offset = options?.offset ?? 0;
   if (!isSupabaseConfigured()) {
     return [...demoLessons]
@@ -210,13 +212,10 @@ export async function getLessons(options?: {
   return (data ?? []).map(mapLesson);
 }
 
-/** Page size for fetches that must be complete (invoice preview), unlike the capped default above. */
-export const INVOICE_PREVIEW_PAGE_SIZE = 500;
-
 /** Fetch every page until a short page arrives. A total that is an exact multiple costs one extra empty fetch. */
 export async function collectAllPages<T>(
   fetchPage: (offset: number, limit: number) => Promise<T[]>,
-  pageSize = INVOICE_PREVIEW_PAGE_SIZE,
+  pageSize = LESSON_PAGE_SIZE,
 ): Promise<T[]> {
   const all: T[] = [];
   for (let offset = 0; ; offset += pageSize) {
