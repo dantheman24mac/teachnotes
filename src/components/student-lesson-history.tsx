@@ -5,21 +5,7 @@ import { z } from "zod";
 import { StatusChip } from "@/components/status-chip";
 import { formatInWorkspaceTime } from "@/lib/timezone";
 import type { Lesson } from "@/lib/types";
-
-const lessonSchema = z.object({
-  id: z.string(),
-  studentId: z.string(),
-  studentName: z.string(),
-  startsAt: z.string(),
-  durationMinutes: z.number(),
-  rateCents: z.number(),
-  status: z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]),
-  billingOverride: z.enum(["default", "billable", "non_billable"]),
-  notes: z.string(),
-  version: z.number(),
-  syncRevision: z.number(),
-  invoiced: z.boolean().optional(),
-});
+import { lessonSchema } from "@/lib/lesson-schema";
 
 const lessonHistoryResponseSchema = z.object({
   lessons: z.array(lessonSchema),

@@ -37,6 +37,23 @@ afterEach(() => {
 });
 
 describe("LessonEditor", () => {
+  it("keeps an oversized paste visible for correction without queuing it", async () => {
+    render(<LessonEditor initialLesson={initialLesson} />);
+    const notes = screen.getByRole("textbox", { name: "Lesson notes" }) as HTMLTextAreaElement;
+    const save = screen.getByRole("button", { name: "Save lesson" });
+    fireEvent.change(notes, { target: { value: "x".repeat(20_001) } });
+    expect(screen.getByRole("alert").textContent).toContain("Shorten this note");
+    expect(notes.value).toHaveLength(20_001);
+    fireEvent.click(save);
+    expect(offlineMocks.queueLessonPatch).not.toHaveBeenCalled();
+
+    offlineMocks.queueLessonPatch.mockResolvedValueOnce({ ...initialLesson, notes: "Edited" });
+    fireEvent.change(notes, { target: { value: "Edited" } });
+    fireEvent.click(save);
+    await screen.findByRole("button", { name: "Saved" });
+    expect(offlineMocks.queueLessonPatch).toHaveBeenCalledOnce();
+  });
+
   it("keeps text typed while a save is in flight and queues only edited fields", async () => {
     let finishSave!: (lesson: Lesson) => void;
     offlineMocks.queueLessonPatch.mockReturnValueOnce(new Promise<Lesson>((resolve) => { finishSave = resolve; }));

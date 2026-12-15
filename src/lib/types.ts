@@ -1,10 +1,11 @@
-export type LessonStatus =
-  | "scheduled"
-  | "attended"
-  | "canceled_rescheduled"
-  | "no_show";
+import type { z } from "zod";
+import type { lessonPatchSchema, lessonSchema, syncOperationSchema } from "./lesson-schema";
 
-export type BillingOverride = "default" | "billable" | "non_billable";
+export type Lesson = z.infer<typeof lessonSchema>;
+export type LessonStatus = Lesson["status"];
+export type BillingOverride = Lesson["billingOverride"];
+export type LessonPatch = z.infer<typeof lessonPatchSchema>;
+export type SyncOperation = z.infer<typeof syncOperationSchema>;
 export type InvoiceKind = "consolidated" | "student";
 export type InvoiceStatus = "draft" | "finalized" | "void";
 export type InvoiceDocumentFormat = "legacy_pdf" | "spreadsheet_v1";
@@ -21,21 +22,6 @@ export interface Student {
   active: boolean;
   deletedAt?: string | null;
   syncRevision?: number;
-}
-
-export interface Lesson {
-  id: string;
-  studentId: string;
-  studentName: string;
-  startsAt: string;
-  durationMinutes: number;
-  rateCents: number;
-  status: LessonStatus;
-  billingOverride: BillingOverride;
-  notes: string;
-  version: number;
-  syncRevision: number;
-  invoiced?: boolean;
 }
 
 export interface LessonSeries {
@@ -103,20 +89,6 @@ export interface Invoice {
   pdfPath?: string | null;
   xlsxPath?: string | null;
   lines: InvoiceLine[];
-}
-
-export interface LessonPatch {
-  notes?: string;
-  status?: LessonStatus;
-  billingOverride?: BillingOverride;
-}
-
-export interface SyncOperation {
-  id: string;
-  lessonId: string;
-  baseVersion: number;
-  patch: LessonPatch;
-  clientTimestamp: string;
 }
 
 export interface SyncRejection {

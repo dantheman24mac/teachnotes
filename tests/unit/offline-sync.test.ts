@@ -7,6 +7,7 @@ import {
   getCachedLesson,
   getCachedLessons,
   offlineDatabaseName,
+  outboxStatus,
   pendingCount,
   prepareOfflineUser,
   queueLessonPatch,
@@ -51,6 +52,76 @@ describe("offline lesson sync", () => {
     vi.restoreAllMocks();
     Object.defineProperty(globalThis, "navigator", { configurable: true, value: { onLine: true } });
     Object.defineProperty(globalThis, "window", { configurable: true, value: new EventTarget() });
+  });
+
+  it("rejects oversized notes before changing the local lesson or outbox", async () => {
+    const user = userId();
+    const initial = lesson();
+    await cacheLessons(user, [initial]);
+    await expect(queueLessonPatch(user, initial, { notes: "x".repeat(20_001) })).rejects.toThrow();
+    expect(await pendingCount(user)).toBe(0);
+    expect(await getCachedLesson(user, initial.id)).toEqual(initial);
+    await queueLessonPatch(user, initial, { notes: "x".repeat(20_000) });
+    expect(await pendingCount(user)).toBe(1);
+  });
+
+  it("syncs other fields and lessons while preserving an older client's oversized draft for correction", async () => {
+    const user = userId();
+    const initial = lesson();
+    const other = lesson();
+    const notes = "x".repeat(20_001);
+    await cacheLessons(user, [initial, other]);
+    const db = await openDB(offlineDatabaseName(user));
+    const id = crypto.randomUUID();
+    await db.put("outbox", {
+      id, lessonId: initial.id, baseVersion: 1,
+      patch: { notes, status: "attended", billingOverride: "non_billable" },
+      clientTimestamp: "2025-01-01T00:00:00.000Z",
+    });
+    db.close();
+    await queueLessonPatch(user, other, { status: "no_show" });
+    const send = successfulSync();
+    vi.stubGlobal("fetch", send);
+    await flushOutbox(user);
+    await flushOutbox(user);
+
+    expect(send).toHaveBeenCalledOnce();
+    const { operations } = JSON.parse(String(send.mock.calls[0][1]?.body));
+    expect(operations).toHaveLength(2);
+    expect(operations[0]).toMatchObject({ id, patch: { status: "attended", billingOverride: "non_billable" } });
+    expect(operations[0].patch).not.toHaveProperty("notes");
+    expect(await getCachedLesson(user, other.id)).toMatchObject({ status: "no_show" });
+    await cacheLessons(user, [initial]);
+    expect(await getCachedLesson(user, initial.id)).toMatchObject({ notes, status: "attended" });
+    expect(await outboxStatus(user)).toEqual({ count: 1, oversizedLessonId: initial.id });
+
+    await queueLessonPatch(user, initial, { notes: "Shortened" });
+    await flushOutbox(user);
+    expect(await pendingCount(user)).toBe(0);
+    expect(await getCachedLesson(user, initial.id)).toMatchObject({
+      notes: "Shortened", status: "attended", billingOverride: "non_billable",
+    });
+  });
+
+  it("recovers a correction already queued behind an oversized note even across a failed retry", async () => {
+    const user = userId();
+    const initial = lesson();
+    await cacheLessons(user, [initial]);
+    const db = await openDB(offlineDatabaseName(user));
+    await db.put("outbox", {
+      id: crypto.randomUUID(), lessonId: initial.id, baseVersion: 1,
+      patch: { notes: "x".repeat(20_001) }, clientTimestamp: "2025-01-01T00:00:00.000Z",
+    });
+    db.close();
+    await queueLessonPatch(user, initial, { notes: "" });
+    const send = successfulSync().mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", send);
+    await expect(flushOutbox(user)).rejects.toThrow("temporarily unavailable");
+    expect(await pendingCount(user)).toBe(1);
+    await flushOutbox(user);
+    expect(send.mock.calls[1][1]?.body).toEqual(send.mock.calls[0][1]?.body);
+    expect(await pendingCount(user)).toBe(0);
+    expect(await getCachedLesson(user, initial.id)).toMatchObject({ notes: "" });
   });
 
   it("keeps consecutive attendance and note saves without self-conflicts", async () => {

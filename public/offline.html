@@ -17,6 +17,7 @@
   </main>
   <script>
     (()=>{
+      const noteLimit=20000;
       const activeUser=localStorage.getItem("teachnotes-active-user");
       const list=document.getElementById("lessons");
       const pending=document.getElementById("pending");
@@ -56,8 +57,19 @@
         const time=document.createElement("div");time.className="time";time.textContent=new Intl.DateTimeFormat("en-ZA",{hour:"2-digit",minute:"2-digit"}).format(new Date(lesson.startsAt));const duration=document.createElement("small");duration.textContent=`${lesson.durationMinutes} min`;time.append(duration);
         const body=document.createElement("div");const title=document.createElement("h3");title.textContent=lesson.studentName;const statuses=document.createElement("div");statuses.className="status-row";const message=document.createElement("p");message.className="saved";
         [["attended","Attended"],["no_show","No show"],["canceled_rescheduled","Rescheduled"]].forEach(([value,label])=>{const button=document.createElement("button");button.type="button";button.textContent=label;if(lesson.status===value)button.className="active";button.onclick=()=>{queuePatch(db,lesson,{status:value},message);statuses.querySelectorAll("button").forEach(item=>item.classList.toggle("active",item===button))};statuses.append(button)});
-        const note=document.createElement("textarea");note.value=lesson.notes||"";note.placeholder="Lesson note";note.onchange=()=>queuePatch(db,lesson,{notes:note.value},message);
-        body.append(title,statuses,note,message);card.append(time,body);return card;
+        const note=document.createElement("textarea");note.value=lesson.notes||"";note.placeholder="Lesson note";
+        const noteError=document.createElement("p");noteError.setAttribute("role","alert");
+        function validNote(){
+          const valid=note.value.length<=noteLimit;
+          note.setAttribute("aria-invalid",String(!valid));
+          noteError.textContent=valid?"":"Shorten this note to 20,000 characters or fewer before saving.";
+          noteError.hidden=valid;
+          return valid;
+        }
+        validNote();
+        note.oninput=()=>{message.textContent="";validNote()};
+        note.onchange=()=>{if(validNote())queuePatch(db,lesson,{notes:note.value},message)};
+        body.append(title,statuses,note,noteError,message);card.append(time,body);return card;
       }
     })();
   </script>

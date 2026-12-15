@@ -8,6 +8,7 @@ import { formatZar, STATUS_LABELS, isBillable } from "@/lib/domain";
 import { formatInWorkspaceTime, getWorkspaceDateKey } from "@/lib/timezone";
 import type { Lesson, LessonStatus } from "@/lib/types";
 import { StatusChip } from "./status-chip";
+import { LESSON_NOTE_ERROR, LESSON_NOTE_LIMIT } from "@/lib/lesson-schema";
 import { useOffline } from "./offline-provider";
 
 const statuses: LessonStatus[] = ["attended", "no_show", "canceled_rescheduled"];
@@ -115,6 +116,7 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
           {lessons.length === 0 && <div className="empty-state"><UserRoundCheck size={28} /><h3>No lessons today</h3><p>Your cached lessons will still appear here when you are offline.</p></div>}
           {lessons.map((lesson) => {
             const noteDraft = noteDrafts[lesson.id] ?? lesson.notes;
+            const noteTooLong = noteDraft.length > LESSON_NOTE_LIMIT;
             return (
             <article className="agenda-card" key={lesson.id}>
               <div className="time-block"><strong>{formatInWorkspaceTime(lesson.startsAt, timezone, { hour: "2-digit", minute: "2-digit" })}</strong><span>{lesson.durationMinutes} min</span></div>
@@ -128,9 +130,10 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
                   <div className="status-buttons" role="group" aria-label="Attendance status">
                     {statuses.map((status) => <button type="button" aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""} key={status} onClick={() => void updateLesson(lesson, { status })}>{status === "attended" ? <Check /> : status === "no_show" ? <UserRoundX /> : <Clock3 />}{STATUS_LABELS[status]}</button>)}
                   </div>
-                  <label>Lesson note<textarea value={noteDraft} onChange={(event) => { setNoteDrafts((current) => ({ ...current, [lesson.id]: event.target.value })); setSavedNotes((current) => ({ ...current, [lesson.id]: false })); }} placeholder="What did you cover? What comes next?" /></label>
+                  <label>Lesson note<textarea aria-invalid={noteTooLong} value={noteDraft} onChange={(event) => { setNoteDrafts((current) => ({ ...current, [lesson.id]: event.target.value })); setSavedNotes((current) => ({ ...current, [lesson.id]: false })); }} placeholder="What did you cover? What comes next?" /></label>
+                  {noteTooLong && <p className="form-error" role="alert">{LESSON_NOTE_ERROR}</p>}
                   <div className="note-save-row">
-                    <button type="button" className="button-secondary" disabled={noteDraft === lesson.notes} onClick={() => void saveNote(lesson, noteDraft)}>Save note</button>
+                    <button type="button" className="button-secondary" disabled={noteTooLong || noteDraft === lesson.notes} onClick={() => void saveNote(lesson, noteDraft)}>Save note</button>
                     <p className="autosave-note" role="status" aria-live="polite">{savedNotes[lesson.id] ? "Saved" : "Saves to this device. Syncs when online."}</p>
                   </div>
                 </div>}
