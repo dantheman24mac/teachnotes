@@ -43,6 +43,8 @@ function openTeachNotesDatabase(name: string) {
       if (oldVersion < 2) db.createObjectStore("serverLessons", { keyPath: "id" });
     },
   });
+  // A failed open must not poison every later retry for this account.
+  void opened.catch(() => databases.delete(name));
   databases.set(name, opened);
   return opened;
 }
@@ -64,7 +66,11 @@ async function cleanupOtherUserDatabases(currentUserId: string) {
           databases.delete(name);
           (await cached).close();
         }
-        await deleteDB(name);
+        // Another tab may keep its connection open. Leave deletion queued
+        // without blocking attendance for the active account.
+        await new Promise<void>((resolve, reject) => {
+          deleteDB(name, { blocked: () => resolve() }).then(resolve, reject);
+        });
       } catch {
         return;
       }
@@ -81,6 +87,7 @@ export function prepareOfflineUser(userId: string) {
     await openTeachNotesDatabase(offlineDatabaseName(userId));
     await cleanupOtherUserDatabases(userId);
   })();
+  void preparation.catch(() => preparations.delete(userId));
   preparations.set(userId, preparation);
   return preparation;
 }
@@ -101,7 +108,6 @@ export function activeOfflineUserId() {
 export async function setOfflineSessionMarker(userId: string) {
   localStorage.setItem(ACTIVE_USER_KEY, userId);
   navigator.serviceWorker?.controller?.postMessage({ type: "SET_ACTIVE_USER", userId });
-  await cleanupOtherUserDatabases(userId);
 }
 
 export async function clearOfflineSessionMarker() {

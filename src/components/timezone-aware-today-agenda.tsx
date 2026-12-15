@@ -62,7 +62,9 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
       updated = await queueLessonPatch(userId, lesson, patch);
     } catch {
       // Leave the lesson and any note draft untouched so the edit can be retried.
-      setSaveError("Could not save to this device. Your changes are still here — try again.");
+      setSaveError(patch.status
+        ? "Attendance was not saved. Please select the status again."
+        : "Could not save to this device. Your note is still here — try again.");
       return false;
     }
     setSaveError("");
@@ -124,16 +126,16 @@ export function TimezoneAwareTodayAgenda({ initialLessons, monthEarnings, comple
                 <div className="agenda-top"><div><h3>{lesson.studentName}</h3><div className="lesson-meta"><StatusChip status={lesson.status} /><span>{formatZar(lesson.rateCents)}</span></div></div><button className="icon-button" type="button" onClick={() => setEditing(editing === lesson.id ? null : lesson.id)} aria-label={`Quick edit ${lesson.studentName}`}><MoreHorizontal /></button></div>
                 <p className="lesson-note"><FileText size={15} />{lesson.notes || "No lesson note yet."}</p>
                 <div className="status-buttons agenda-actions" role="group" aria-label={`Attendance for ${lesson.studentName}`}>
-                  {inlineStatuses.map((status) => <button type="button" aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""} key={status} onClick={() => void updateLesson(lesson, { status })}>{status === "attended" ? <Check /> : <UserRoundX />}{STATUS_LABELS[status]}</button>)}
+                  {inlineStatuses.map((status) => <button type="button" disabled={!ready} aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""} key={status} onClick={() => void updateLesson(lesson, { status })}>{status === "attended" ? <Check /> : <UserRoundX />}{STATUS_LABELS[status]}</button>)}
                 </div>
                 {editing === lesson.id && <div className="quick-editor">
                   <div className="status-buttons" role="group" aria-label="Attendance status">
-                    {statuses.map((status) => <button type="button" aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""} key={status} onClick={() => void updateLesson(lesson, { status })}>{status === "attended" ? <Check /> : status === "no_show" ? <UserRoundX /> : <Clock3 />}{STATUS_LABELS[status]}</button>)}
+                    {statuses.map((status) => <button type="button" disabled={!ready} aria-pressed={lesson.status === status} className={lesson.status === status ? "selected" : ""} key={status} onClick={() => void updateLesson(lesson, { status })}>{status === "attended" ? <Check /> : status === "no_show" ? <UserRoundX /> : <Clock3 />}{STATUS_LABELS[status]}</button>)}
                   </div>
                   <label>Lesson note<textarea aria-invalid={noteTooLong} value={noteDraft} onChange={(event) => { setNoteDrafts((current) => ({ ...current, [lesson.id]: event.target.value })); setSavedNotes((current) => ({ ...current, [lesson.id]: false })); }} placeholder="What did you cover? What comes next?" /></label>
                   {noteTooLong && <p className="form-error" role="alert">{LESSON_NOTE_ERROR}</p>}
                   <div className="note-save-row">
-                    <button type="button" className="button-secondary" disabled={noteTooLong || noteDraft === lesson.notes} onClick={() => void saveNote(lesson, noteDraft)}>Save note</button>
+                    <button type="button" className="button-secondary" disabled={!ready || noteTooLong || noteDraft === lesson.notes} onClick={() => void saveNote(lesson, noteDraft)}>Save note</button>
                     <p className="autosave-note" role="status" aria-live="polite">{savedNotes[lesson.id] ? "Saved" : "Saves to this device. Syncs when online."}</p>
                   </div>
                 </div>}

@@ -34,11 +34,16 @@ export function OfflineProvider({ children, userId = "demo" }: { children: React
   const [{ count: pending, oversizedLessonId }, setOutbox] = useState<{ count: number; oversizedLessonId?: string }>({ count: 0 });
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
-  const [ready, setReady] = useState(false);
+  const [storage, setStorage] = useState<"preparing" | "ready" | "failed">("preparing");
+  const ready = storage === "ready";
 
   const refresh = useCallback(async () => {
     if (!ready) return;
-    setOutbox(await outboxStatus(userId));
+    try {
+      setOutbox(await outboxStatus(userId));
+    } catch {
+      setStorage("failed");
+    }
   }, [ready, userId]);
 
   const syncNow = useCallback(async () => {
@@ -57,41 +62,34 @@ export function OfflineProvider({ children, userId = "demo" }: { children: React
   }, [ready, refresh, userId]);
 
   useEffect(() => {
-    void navigator.serviceWorker?.register("/sw.js", { scope: "/", updateViaCache: "none" }).catch(() => undefined);
+    // A worker may never activate. Re-prime the neutral shell after sign-out
+    // independently of the local database and lesson controls.
+    void navigator.serviceWorker?.register("/sw.js", { scope: "/", updateViaCache: "none" })
+      .then(() => fetch("/offline.html", { cache: "reload", credentials: "same-origin" }))
+      .catch(() => undefined);
   }, []);
 
   useEffect(() => {
+    if (storage !== "preparing") return;
     let active = true;
-    void (async () => {
-      if (!active) return;
-      const worker = navigator.serviceWorker;
-      await worker?.ready.catch(() => undefined);
-      if (worker && !worker.controller) {
-        await new Promise<void>((resolve) => {
-          const timeout = window.setTimeout(resolve, 3000);
-          worker.addEventListener("controllerchange", () => {
-            window.clearTimeout(timeout);
-            resolve();
-          }, { once: true });
-        });
-      }
-      if (!active) return;
+    async function prepare() {
       await prepareOfflineUser(userId);
       if (!active) return;
-      // Signing out removes every TeachNotes cache. Re-prime only the neutral
-      // shell when this account next opens the authenticated application.
-      await fetch("/offline.html", { cache: "reload", credentials: "same-origin" }).catch(() => undefined);
       await setOfflineSessionMarker(userId);
-      if (navigator.onLine) await flushOutbox(userId).catch(() => undefined);
-      const initialPending = await outboxStatus(userId);
+      const initial = await outboxStatus(userId);
       if (!active) return;
-      setOutbox(initialPending);
-      setReady(true);
-    })().catch(() => {});
+      setOutbox(initial);
+      setStorage("ready");
+    }
+    void prepare().catch(() => {
+      if (active) setStorage("failed");
+    });
     return () => { active = false; };
-  }, [userId]);
+  }, [storage, userId]);
 
   useEffect(() => {
+    if (!ready) return;
+    void syncNow();
     const onFocus = () => void syncNow();
     const onOnline = () => void syncNow();
     window.addEventListener("focus", onFocus);
@@ -102,17 +100,22 @@ export function OfflineProvider({ children, userId = "demo" }: { children: React
       window.removeEventListener("online", onOnline);
       window.removeEventListener("teachnotes:sync", refresh);
     };
-  }, [refresh, syncNow]);
+  }, [ready, refresh, syncNow]);
 
   return (
     <OfflineContext.Provider value={{ online, pending, ready, userId, syncNow }}>
       {children}
-      {online && oversizedLessonId ? (
+      {storage === "failed" ? (
+        <div role="alert" className="connectivity is-offline">
+          Device storage unavailable. Saving paused.
+          <button type="button" onClick={() => setStorage("preparing")}>Retry</button>
+        </div>
+      ) : ready && online && oversizedLessonId ? (
         <Link className="connectivity is-offline" href={`/lessons/${oversizedLessonId}`}>
           {pending} waiting · Shorten lesson note
         </Link>
       ) : (
-        <button className={`connectivity ${online ? "is-online" : "is-offline"}`} onClick={() => void syncNow()} type="button" aria-label="Connection and synchronization status">
+        <button className={`connectivity ${online ? "is-online" : "is-offline"}`} disabled={!ready} onClick={() => void syncNow()} type="button" aria-label="Connection and synchronization status">
           {online ? <Wifi size={15} /> : <CloudOff size={15} />}
           <span>{!ready ? "Preparing…" : online ? (pending ? `${pending} waiting` : "Synced") : `${pending} offline edit${pending === 1 ? "" : "s"}`}</span>
           {syncing && <RefreshCw size={14} className="spin" />}
