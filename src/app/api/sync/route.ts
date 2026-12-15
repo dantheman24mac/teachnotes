@@ -4,14 +4,7 @@ import { mapLesson } from "@/lib/data";
 import { demoLessons } from "@/lib/demo-data";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/server";
 import type { Lesson, SyncOperation, SyncRejection } from "@/lib/types";
-
-const operationSchema = z.object({
-  id: z.string().uuid(),
-  lessonId: z.string().uuid(),
-  baseVersion: z.number().int().min(1),
-  patch: z.object({ notes: z.string().max(20000).optional(), status: z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]).optional(), billingOverride: z.enum(["default", "billable", "non_billable"]).optional() }).refine((value) => Object.keys(value).length > 0),
-  clientTimestamp: z.string().datetime(),
-});
+import { syncOperationSchema } from "@/lib/lesson-schema";
 
 function isLessonNotFound(error: { code: string; message: string }) {
   // Matches the `raise exception 'lesson not found'` in
@@ -27,7 +20,7 @@ const applyOperationResultSchema = z.object({
 
 export async function POST(request: Request) {
   const body = await request.json().catch(() => null);
-  const parsed = z.object({ operations: z.array(operationSchema).max(100) }).safeParse(body);
+  const parsed = z.object({ operations: z.array(syncOperationSchema).max(100) }).safeParse(body);
   if (!parsed.success) return Response.json({ error: "Invalid sync payload", details: parsed.error.flatten() }, { status: 400 });
   if (!isSupabaseConfigured()) {
     const requestLessons = new Map(demoLessons.map((lesson) => [lesson.id, lesson]));

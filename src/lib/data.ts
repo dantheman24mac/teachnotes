@@ -1,3 +1,4 @@
+import { billingOverrideSchema, lessonStatusSchema } from "./lesson-schema";
 import { z } from "zod";
 import { demoInvoices, demoLessons, demoSettings, demoStudents } from "./demo-data";
 import {
@@ -26,8 +27,6 @@ function mapStudent(row: Record<string, unknown>): Student {
   };
 }
 
-const lessonStatusSchema = z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]);
-const billingOverrideSchema = z.enum(["default", "billable", "non_billable"]);
 const invoiceKindSchema = z.enum(["consolidated", "student"]);
 const invoiceStatusSchema = z.enum(["draft", "finalized", "void"]);
 const invoiceDocumentFormatSchema = z.enum(["legacy_pdf", "spreadsheet_v1"]);

@@ -3,35 +3,7 @@
 import { deleteDB, openDB, type DBSchema, type IDBPDatabase } from "idb";
 import { z } from "zod";
 import type { Lesson, SyncOperation } from "./types";
-
-const lessonSchema = z.object({
-  id: z.string(),
-  studentId: z.string(),
-  studentName: z.string(),
-  startsAt: z.string(),
-  durationMinutes: z.number(),
-  rateCents: z.number(),
-  status: z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]),
-  billingOverride: z.enum(["default", "billable", "non_billable"]),
-  notes: z.string(),
-  version: z.number(),
-  syncRevision: z.number(),
-  invoiced: z.boolean().optional(),
-});
-
-const patchSchema = z.object({
-  notes: z.string().optional(),
-  status: z.enum(["scheduled", "attended", "canceled_rescheduled", "no_show"]).optional(),
-  billingOverride: z.enum(["default", "billable", "non_billable"]).optional(),
-});
-
-const syncOperationSchema = z.object({
-  id: z.string(),
-  lessonId: z.string(),
-  baseVersion: z.number(),
-  patch: patchSchema,
-  clientTimestamp: z.string(),
-});
+import { LESSON_NOTE_LIMIT, lessonSchema, syncOperationSchema } from "./lesson-schema";
 
 const syncResponseSchema = z.object({
   applied: z.array(z.object({ operationId: z.string(), lesson: lessonSchema })),
@@ -173,8 +145,10 @@ export async function queueLessonPatch(userId: string, lesson: Lesson, patch: Sy
   const current = await tx.objectStore("lessons").get(lesson.id) ?? lesson;
   const lastTimestamp = await tx.objectStore("meta").get(LAST_CLIENT_TIMESTAMP_KEY);
   const timestamp = new Date(Math.max(Date.now(), Date.parse(String(lastTimestamp?.value ?? "")) + 1 || 0)).toISOString();
-  const updated = { ...current, ...patch } as Lesson;
-  const operation: SyncOperation = { id: crypto.randomUUID(), lessonId: lesson.id, baseVersion: current.version, patch, clientTimestamp: timestamp };
+  const operation = syncOperationSchema.parse({
+    id: crypto.randomUUID(), lessonId: lesson.id, baseVersion: current.version, patch, clientTimestamp: timestamp,
+  });
+  const updated = { ...current, ...operation.patch };
   await tx.objectStore("lessons").put(updated);
   await tx.objectStore("outbox").put(operation);
   await tx.objectStore("meta").put({ key: LAST_CLIENT_TIMESTAMP_KEY, value: timestamp });
@@ -187,11 +161,53 @@ export async function pendingCount(userId: string) {
   return (await database(userId)).count("outbox");
 }
 
+function hasOversizedNote(operation: SyncOperation) {
+  return (operation.patch?.notes?.length ?? 0) > LESSON_NOTE_LIMIT;
+}
+
+export async function outboxStatus(userId: string) {
+  const pending = await (await database(userId)).getAll("outbox");
+  return { count: pending.length, oversizedLessonId: pending.find(hasOversizedNote)?.lessonId };
+}
+
+// Older clients could queue an oversized note together with valid changes.
+// Keep the latest draft on the device until the teacher saves a correction.
+async function nextSyncBatch(db: IDBPDatabase<TeachNotesDB>) {
+  const tx = db.transaction("outbox", "readwrite");
+  const pending = await tx.store.index("by-created").getAll();
+  const latestNotes = new Map<string, SyncOperation>();
+  for (const operation of pending) {
+    if (typeof operation.patch?.notes === "string") latestNotes.set(operation.lessonId, operation);
+  }
+
+  const batch: SyncOperation[] = [];
+  for (const operation of pending) {
+    if (hasOversizedNote(operation)) {
+      const { notes, ...otherFields } = operation.patch;
+      const keepDraft = latestNotes.get(operation.lessonId) === operation;
+      if (!Object.keys(otherFields).length) {
+        if (!keepDraft) await tx.store.delete(operation.id);
+        continue;
+      }
+      if (keepDraft) {
+        await tx.store.put({ ...operation, id: crypto.randomUUID(), patch: { notes } });
+      }
+      operation.patch = otherFields;
+      await tx.store.put(operation);
+    }
+    const parsed = syncOperationSchema.safeParse(operation);
+    if (parsed.success) batch.push(parsed.data);
+    if (batch.length === 100) break;
+  }
+  await tx.done;
+  return batch;
+}
+
 export async function flushOutbox(userId: string) {
   if (typeof navigator !== "undefined" && !navigator.onLine) return;
   const db = await database(userId);
   while (true) {
-    const operations = (await db.getAllFromIndex("outbox", "by-created")).slice(0, 100);
+    const operations = await nextSyncBatch(db);
     if (!operations.length) break;
     const response = await fetch("/api/sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ operations }) });
     if (!response.ok) throw new Error("Sync is temporarily unavailable");

@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { CloudOff, RefreshCw, Wifi } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { flushOutbox, pendingCount, prepareOfflineUser, setOfflineSessionMarker } from "@/lib/offline";
+import { flushOutbox, outboxStatus, prepareOfflineUser, setOfflineSessionMarker } from "@/lib/offline";
 
 interface OfflineContextValue {
   online: boolean;
@@ -30,14 +31,14 @@ export function useOffline() {
 
 export function OfflineProvider({ children, userId = "demo" }: { children: React.ReactNode; userId?: string }) {
   const online = useSyncExternalStore(subscribeToConnection, connectionSnapshot, serverConnectionSnapshot);
-  const [pending, setPending] = useState(0);
+  const [{ count: pending, oversizedLessonId }, setOutbox] = useState<{ count: number; oversizedLessonId?: string }>({ count: 0 });
   const [syncing, setSyncing] = useState(false);
   const syncingRef = useRef(false);
   const [ready, setReady] = useState(false);
 
   const refresh = useCallback(async () => {
     if (!ready) return;
-    setPending(await pendingCount(userId));
+    setOutbox(await outboxStatus(userId));
   }, [ready, userId]);
 
   const syncNow = useCallback(async () => {
@@ -82,9 +83,9 @@ export function OfflineProvider({ children, userId = "demo" }: { children: React
       await fetch("/offline.html", { cache: "reload", credentials: "same-origin" }).catch(() => undefined);
       await setOfflineSessionMarker(userId);
       if (navigator.onLine) await flushOutbox(userId).catch(() => undefined);
-      const initialPending = await pendingCount(userId);
+      const initialPending = await outboxStatus(userId);
       if (!active) return;
-      setPending(initialPending);
+      setOutbox(initialPending);
       setReady(true);
     })().catch(() => {});
     return () => { active = false; };
@@ -106,11 +107,17 @@ export function OfflineProvider({ children, userId = "demo" }: { children: React
   return (
     <OfflineContext.Provider value={{ online, pending, ready, userId, syncNow }}>
       {children}
-      <button className={`connectivity ${online ? "is-online" : "is-offline"}`} onClick={() => void syncNow()} type="button" aria-label="Connection and synchronization status">
-        {online ? <Wifi size={15} /> : <CloudOff size={15} />}
-        <span>{!ready ? "Preparing…" : online ? (pending ? `${pending} waiting` : "Synced") : `${pending} offline edit${pending === 1 ? "" : "s"}`}</span>
-        {syncing && <RefreshCw size={14} className="spin" />}
-      </button>
+      {online && oversizedLessonId ? (
+        <Link className="connectivity is-offline" href={`/lessons/${oversizedLessonId}`}>
+          {pending} waiting · Shorten lesson note
+        </Link>
+      ) : (
+        <button className={`connectivity ${online ? "is-online" : "is-offline"}`} onClick={() => void syncNow()} type="button" aria-label="Connection and synchronization status">
+          {online ? <Wifi size={15} /> : <CloudOff size={15} />}
+          <span>{!ready ? "Preparing…" : online ? (pending ? `${pending} waiting` : "Synced") : `${pending} offline edit${pending === 1 ? "" : "s"}`}</span>
+          {syncing && <RefreshCw size={14} className="spin" />}
+        </button>
+      )}
     </OfflineContext.Provider>
   );
 }

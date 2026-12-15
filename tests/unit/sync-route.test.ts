@@ -123,6 +123,14 @@ describe("sync route", () => {
     expect(body.rejected).toEqual([{ operationId: dead.id, lessonId: dead.lessonId, reason: "lesson_not_found" }]);
   });
 
+  it("applies the same note limit as the device queue", async () => {
+    mocks.supabaseConfigured = false;
+    const lessonId = demoLessons[0].id;
+    const request = (length: number) => post([operation({ lessonId, patch: { notes: "x".repeat(length) } })]);
+    expect((await POST(request(20_000))).status).toBe(200);
+    expect((await POST(request(20_001))).status).toBe(400);
+  });
+
   it("rejects empty patches before touching the database", async () => {
     const response = await POST(post([operation({ patch: {} })]));
 
