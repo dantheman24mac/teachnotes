@@ -12,11 +12,13 @@ export async function GET(request: Request, { params }: { params: Promise<{ stud
     }
   }
   const { studentId } = await params;
-  const cursorValue = new URL(request.url).searchParams.get("cursor");
+  const { searchParams } = new URL(request.url);
+  const notesOnly = searchParams.get("history") === "notes";
+  const cursorValue = searchParams.get("cursor");
   const cursor = cursorValue ? decodeLessonHistoryCursor(cursorValue) : undefined;
   if (cursorValue && !cursor) return Response.json({ error: "Invalid cursor" }, { status: 400 });
   const student = await getStudent(studentId, { includeArchived: true });
   if (!student) return Response.json({ error: "Student not found" }, { status: 404 });
-  const page = await getLessonHistoryPage({ studentId, cursor: cursor ?? undefined });
+  const page = await getLessonHistoryPage({ studentId, cursor: cursor ?? undefined, notesOnly });
   return Response.json(page, { headers: { "cache-control": "private, no-store" } });
 }

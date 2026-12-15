@@ -118,7 +118,7 @@ export const demoLessons: Lesson[] = [
       rateCents: student.defaultRateCents,
       status: index === 4 ? "no_show" : index === 7 ? "canceled_rescheduled" : "attended",
       billingOverride: "default",
-      notes: [
+      notes: index === 9 ? "" : [
         "Strong progress. Revisited last week’s goal and added one stretch exercise.",
         "Needed a slower start, then completed the core activity independently.",
         "Reviewed homework corrections and set a short practice task for next time.",

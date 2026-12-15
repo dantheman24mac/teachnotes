@@ -39,8 +39,16 @@ describe("lesson history route", () => {
     expect(response.status).toBe(200);
     expect(mocks.requireApprovedUser).toHaveBeenCalledOnce();
     expect(mocks.getStudent).toHaveBeenCalledWith(studentId, { includeArchived: true });
-    expect(mocks.getLessonHistoryPage).toHaveBeenCalledWith({ studentId, cursor: undefined });
+    expect(mocks.getLessonHistoryPage).toHaveBeenCalledWith({ studentId, cursor: undefined, notesOnly: false });
     expect(response.headers.get("cache-control")).toBe("private, no-store");
+  });
+
+  it("passes the notes filter through on later pages", async () => {
+    const cursor = { startsAt: "2026-09-01T10:00:00Z", id: "lesson-id" };
+    mocks.decodeLessonHistoryCursor.mockReturnValue(cursor);
+    const response = await GET(new Request("https://example.test/api/lesson-history/student?cursor=abc&history=notes"), context);
+    expect(response.status).toBe(200);
+    expect(mocks.getLessonHistoryPage).toHaveBeenCalledWith({ studentId, cursor, notesOnly: true });
   });
 
   it("rejects malformed cursors before querying history", async () => {

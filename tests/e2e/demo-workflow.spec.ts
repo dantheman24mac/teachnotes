@@ -15,7 +15,7 @@ test("tutor can navigate the demo lesson workflow", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Students" })).toBeVisible();
   await page.getByRole("link", { name: /Liam Jacobs/ }).click();
   await expect(page.getByRole("heading", { name: "Liam Jacobs" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /Previous lesson notes/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Lesson history" })).toBeVisible();
   await page.getByRole("link", { name: "Edit student" }).click();
   await expect(page.getByRole("heading", { name: "Edit Liam Jacobs" })).toBeVisible();
   await expect(page.getByLabel("Student name")).toHaveValue("Liam Jacobs");
@@ -23,6 +23,26 @@ test("tutor can navigate the demo lesson workflow", async ({ page }) => {
   await expect(page.getByText("Student details cannot be changed in the portfolio demo.", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Cancel" }).click();
   await expect(page.getByText("Archive student", { exact: true })).toBeVisible();
+});
+
+test("a tutor can correct old attendance even when the lesson has no notes", async ({ page }) => {
+  await page.goto("/students/11111111-1111-4111-8111-111111111111");
+  const history = page.getByRole("navigation", { name: "Lesson history" });
+  const entry = page.getByRole("article").filter({ hasText: "No lesson note." });
+  await expect(entry).toBeVisible();
+  await history.getByRole("link", { name: "With notes" }).click();
+  await expect(entry).toHaveCount(0);
+  await history.getByRole("link", { name: "All lessons" }).click();
+  await entry.getByRole("link", { name: /Open lesson/ }).click();
+  await expect(page).toHaveURL(/\/lessons\/b0000009-0000-4000-8000-000000000000$/);
+  await expect(page.getByRole("textbox", { name: "Lesson notes" })).toHaveValue("");
+  const noShow = page.getByRole("button", { name: /No-show/ });
+  await noShow.click();
+  const synced = page.waitForResponse((response) => response.url().endsWith("/api/sync") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Save lesson" }).click();
+  expect((await synced).ok()).toBe(true);
+  await page.reload();
+  await expect(noShow).toHaveAttribute("aria-pressed", "true");
 });
 
 test("student directory separates active and archived profiles", async ({ page }) => {

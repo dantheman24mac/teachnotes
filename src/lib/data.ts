@@ -286,14 +286,15 @@ export async function getUpcomingLessons(studentId: string, from: string, limit 
   return (data ?? []).map(mapLesson);
 }
 
-async function getPastLessonNotes(options: {
+async function getPastLessons(options: {
   studentId: string;
   before: LessonHistoryCursor | { startsAt: string };
+  notesOnly: boolean;
   limit: number;
 }): Promise<Lesson[]> {
   if (!isSupabaseConfigured()) {
     return demoLessons
-      .filter((lesson) => lesson.studentId === options.studentId && Boolean(lesson.notes))
+      .filter((lesson) => lesson.studentId === options.studentId && (!options.notesOnly || Boolean(lesson.notes)))
       .filter((lesson) => lesson.startsAt < options.before.startsAt
         || ("id" in options.before && lesson.startsAt === options.before.startsAt && lesson.id < options.before.id))
       .sort((left, right) => right.startsAt.localeCompare(left.startsAt) || right.id.localeCompare(left.id))
@@ -306,10 +307,10 @@ async function getPastLessonNotes(options: {
     .select("*, students(display_name)")
     .eq("student_id", options.studentId)
     .is("deleted_at", null)
-    .neq("notes", "")
     .order("starts_at", { ascending: false })
     .order("id", { ascending: false })
     .limit(options.limit);
+  if (options.notesOnly) query = query.neq("notes", "");
   if ("id" in options.before) {
     query = query.or(`starts_at.lt.${options.before.startsAt},and(starts_at.eq.${options.before.startsAt},id.lt.${options.before.id})`);
   } else {
@@ -324,11 +325,14 @@ export async function getLessonHistoryPage(options: {
   studentId: string;
   before?: string;
   cursor?: LessonHistoryCursor;
+  notesOnly?: boolean;
   pageSize?: number;
 }): Promise<LessonHistoryPage> {
   const pageSize = options.pageSize ?? 20;
   const before = options.cursor ?? { startsAt: options.before ?? new Date().toISOString() };
-  const lessons = await getPastLessonNotes({ studentId: options.studentId, before, limit: pageSize + 1 });
+  const lessons = await getPastLessons({
+    studentId: options.studentId, before, notesOnly: options.notesOnly ?? false, limit: pageSize + 1,
+  });
   const page = lessons.slice(0, pageSize);
   const lastLesson = page.at(-1);
   return {
@@ -340,7 +344,7 @@ export async function getLessonHistoryPage(options: {
 }
 
 export async function getPreviousLessonNotes(studentId: string, before: string, limit = 20) {
-  return getPastLessonNotes({ studentId, before: { startsAt: before }, limit });
+  return getPastLessons({ studentId, before: { startsAt: before }, notesOnly: true, limit });
 }
 
 export async function getLesson(id: string) {

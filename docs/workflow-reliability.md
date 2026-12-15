@@ -12,7 +12,7 @@ Use the production migration procedure in [Commit and Raspberry Pi release pipel
 
 The Today page now counts every billable lesson in the current workspace month in its earnings and billable lesson totals, including lessons that already belong to an invoice. Invoice previews remain limited to uninvoiced billable lessons, so a finalized lesson contributes to reporting without appearing on a second invoice.
 
-Student profiles fetch upcoming lessons separately from past notes. The history shows only past lessons with notes, newest first, and loads older notes in stable pages. Its cursor uses both the full database timestamp and lesson UUID, so lessons with the same start time are neither repeated nor skipped.
+Student profiles show upcoming lessons separately from past lessons. History lists all past lessons newest first. Open a lesson to correct attendance or add a missing note. Select **With notes** to review only lessons with notes. Both views load older lessons in stable pages. Its cursor uses both the full database timestamp and lesson UUID, so lessons with the same start time are neither repeated nor skipped.
 
 Offline lesson edits now resolve independently for notes, attendance status, and billing override. For each field, the save with the later client timestamp wins. If timestamps match, the lexically greater operation UUID wins. Retries remain idempotent. Existing device queues and stored conflicts are migrated or retried automatically when that user's offline store opens. The database keeps a four-argument `apply_lesson_operation` overload for older clients; those calls use server arrival time until the client refreshes to code that sends its save time.
 
