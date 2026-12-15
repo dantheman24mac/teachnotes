@@ -18,6 +18,7 @@ export async function getTimezoneAwareTodayDashboard() {
   );
 
   return {
+    agenda: { start: day.start.getTime(), end: day.end.getTime(), fetchedAt: now.getTime() },
     todayLessons: monthLessons.filter((lesson) => {
       const startsAt = new Date(lesson.startsAt);
       return startsAt >= day.start && startsAt < day.end;

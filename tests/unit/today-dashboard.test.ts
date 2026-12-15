@@ -59,6 +59,11 @@ describe("today dashboard", () => {
       [{ ...period, offset: 0, limit: 500 }],
       [{ ...period, offset: 500, limit: 500 }],
     ]);
+    expect(dashboard.agenda).toEqual({
+      start: Date.parse("2026-09-04T22:00:00Z"),
+      end: Date.parse("2026-09-05T22:00:00Z"),
+      fetchedAt: Date.parse("2026-09-05T10:00:00Z"),
+    });
     expect(dashboard.todayLessons).toEqual(today);
     expect(dashboard.monthEarnings).toBe(5_023_000);
     expect(dashboard.completedCount).toBe(501);
