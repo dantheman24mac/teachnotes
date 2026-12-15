@@ -30,7 +30,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   }
 
   return (
-    <OfflineProvider userId={context.user.id}>
+    <OfflineProvider key={context.user.id} userId={context.user.id}>
       <AppShell demoMode={false} isAdmin={isAdmin} pendingUserCount={pendingUserCount}>
         {children}
       </AppShell>
