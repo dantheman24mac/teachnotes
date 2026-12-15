@@ -1,4 +1,4 @@
-const VERSION = "v4";
+const VERSION = "v5";
 const STATIC_CACHE = `teachnotes-static-${VERSION}`;
 const OFFLINE_SHELL = "/offline.html";
 
