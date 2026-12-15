@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Lesson } from "@/lib/types";
 
 const mocks = vi.hoisted(() => ({
@@ -83,7 +83,22 @@ describe("student lesson history queries", () => {
     expect(history.lessons[0].id).toBe(lesson(1, "").id);
   });
 
-  it("filters note-less lessons before applying the page limit", async () => {
+  it("includes unrecorded and note-free lessons across page boundaries", async () => {
+    const recent = lesson(1, "2026-09-04T10:00:00.000Z", "");
+    const missed = { ...lesson(2, "2026-08-01T10:00:00.000Z", ""), status: "scheduled" as const };
+    mocks.lessons.push(recent, missed,
+      { ...missed, studentId: "another-student", id: "other" },
+      lesson(3, "2026-09-06T10:00:00.000Z", ""),
+    );
+
+    const first = await getLessonHistoryPage({ studentId, before: "2026-09-05T10:00:00.000Z", pageSize: 1 });
+    expect(first.lessons).toEqual([recent]);
+    const cursor = decodeLessonHistoryCursor(first.nextCursor!);
+    const second = await getLessonHistoryPage({ studentId, cursor: cursor!, pageSize: 1 });
+    expect(second).toEqual({ lessons: [missed], nextCursor: null });
+  });
+
+  it("filters before pagination in the notes view and lesson editor", async () => {
     const now = new Date("2026-09-05T10:00:00.000Z");
     for (let index = 1; index <= 25; index += 1) {
       mocks.lessons.push(lesson(index, new Date(now.getTime() - index * 60_000).toISOString(), ""));
@@ -92,7 +107,8 @@ describe("student lesson history queries", () => {
       mocks.lessons.push(lesson(index, new Date(now.getTime() - index * 60_000).toISOString()));
     }
 
-    const page = await getLessonHistoryPage({ studentId, before: now.toISOString() });
+    const page = await getLessonHistoryPage({ studentId, before: now.toISOString(), notesOnly: true });
+    expect(await getPreviousLessonNotes(studentId, now.toISOString())).toEqual(page.lessons);
 
     expect(page.lessons).toHaveLength(20);
     expect(page.lessons.every((item) => Boolean(item.notes))).toBe(true);
@@ -159,9 +175,14 @@ describe("student lesson history queries", () => {
 
     await getLessonHistoryPage({ studentId, cursor: cursor! });
 
+    expect(query.eq).toHaveBeenCalledWith("student_id", studentId);
+    expect(query.is).toHaveBeenCalledWith("deleted_at", null);
+    expect(query.neq).not.toHaveBeenCalled();
     expect(query.or).toHaveBeenCalledWith(
       `starts_at.lt.${startsAt},and(starts_at.eq.${startsAt},id.lt.${cursor?.id})`,
     );
+    await getLessonHistoryPage({ studentId, cursor: cursor!, notesOnly: true });
+    expect(query.neq).toHaveBeenCalledWith("notes", "");
   });
 
   it("returns the latest notes strictly before a lesson", async () => {
@@ -181,11 +202,14 @@ describe("student lesson history queries", () => {
 });
 
 describe("student lesson history control", () => {
-  beforeEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
 
-  it("loads and appends an older page", async () => {
+  it("links both initial and paginated lessons to the correct editor in workspace time", async () => {
     const recent = lesson(1, "2026-09-04T10:00:00.000Z");
-    const older = lesson(2, "2026-09-03T10:00:00.000Z");
+    const older = lesson(2, "2026-09-04T06:00:00.000Z", "");
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ lessons: [older], nextCursor: null })));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -195,12 +219,32 @@ describe("student lesson history control", () => {
       studentId,
       timezone: "Africa/Johannesburg",
     }));
-    fireEvent.click(screen.getByRole("button", { name: "Load older notes" }));
+    expect(screen.getByRole("link", { name: /Open lesson.*12:00/ }).getAttribute("href")).toBe(`/lessons/${recent.id}`);
+    fireEvent.click(screen.getByRole("button", { name: "Load older lessons" }));
 
-    await waitFor(() => expect(screen.getByText(older.notes)).toBeTruthy());
-    expect(screen.queryByRole("button", { name: "Load older notes" })).toBeNull();
+    await waitFor(() => expect(screen.getByText("No lesson note.")).toBeTruthy());
+    expect(screen.getByRole("link", { name: /Open lesson.*08:00/ }).getAttribute("href")).toBe(`/lessons/${older.id}`);
+    expect(screen.queryByRole("button", { name: "Load older lessons" })).toBeNull();
     expect(fetchMock).toHaveBeenCalledWith(
       `/api/lesson-history/${studentId}?cursor=cursor-one`,
+      { credentials: "same-origin" },
+    );
+  });
+
+  it("requests older pages with the same notes filter", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(Response.json({ lessons: [], nextCursor: null }));
+    vi.stubGlobal("fetch", fetchMock);
+    render(createElement(StudentLessonHistory, {
+      initialLessons: [lesson(1, "2026-09-04T10:00:00.000Z")],
+      initialNextCursor: "cursor-one",
+      studentId,
+      timezone: "UTC",
+      notesOnly: true,
+    }));
+    fireEvent.click(screen.getByRole("button", { name: "Load older lessons" }));
+    await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
+    expect(fetchMock).toHaveBeenCalledWith(
+      `/api/lesson-history/${studentId}?cursor=cursor-one&history=notes`,
       { credentials: "same-origin" },
     );
   });

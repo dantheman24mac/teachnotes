@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { z } from "zod";
 import { StatusChip } from "@/components/status-chip";
@@ -31,11 +32,13 @@ export function StudentLessonHistory({
   initialNextCursor,
   studentId,
   timezone,
+  notesOnly = false,
 }: {
   initialLessons: Lesson[];
   initialNextCursor: string | null;
   studentId: string;
   timezone: string;
+  notesOnly?: boolean;
 }) {
   const [lessons, setLessons] = useState(initialLessons);
   const [nextCursor, setNextCursor] = useState(initialNextCursor);
@@ -48,6 +51,7 @@ export function StudentLessonHistory({
     setError("");
     try {
       const search = new URLSearchParams({ cursor: nextCursor });
+      if (notesOnly) search.set("history", "notes");
       const response = await fetch(`/api/lesson-history/${encodeURIComponent(studentId)}?${search}`, {
         credentials: "same-origin",
       });
@@ -61,22 +65,44 @@ export function StudentLessonHistory({
       });
       setNextCursor(page.nextCursor);
     } catch {
-      setError("Older notes could not be loaded. Try again.");
+      setError("Older lessons could not be loaded. Try again.");
     } finally {
       setLoading(false);
     }
   }
 
-  if (!lessons.length) return <p className="empty-copy">No previous lesson notes.</p>;
+  if (!lessons.length) {
+    return <p className="empty-copy">{notesOnly ? "No previous lesson notes." : "No past lessons yet."}</p>;
+  }
 
-  return <>
-    <div className="note-timeline">{lessons.map((lesson) => <article key={lesson.id}>
-      <time>{formatInWorkspaceTime(lesson.startsAt, timezone, { day: "numeric", month: "short", year: "numeric" })}</time>
-      <div><StatusChip status={lesson.status} /><p>{lesson.notes}</p></div>
-    </article>)}</div>
-    {nextCursor && <button className="button-secondary full-width history-load-more" type="button" onClick={loadOlder} disabled={loading}>
-      {loading ? "Loading…" : "Load older notes"}
-    </button>}
-    {error && <p className="history-load-error" role="alert">{error}</p>}
-  </>;
+  return (
+    <>
+      <div className="note-timeline">
+        {lessons.map((lesson) => {
+          const date = formatInWorkspaceTime(lesson.startsAt, timezone, { day: "numeric", month: "short", year: "numeric" });
+          const time = formatInWorkspaceTime(lesson.startsAt, timezone, { hour: "2-digit", minute: "2-digit" });
+          return (
+            <article key={lesson.id}>
+              <time dateTime={lesson.startsAt}>{date}<br />{time}</time>
+              <div>
+                <div className="history-actions">
+                  <StatusChip status={lesson.status} />
+                  <Link href={`/lessons/${lesson.id}`} aria-label={`Open lesson on ${date} at ${time}`}>
+                    Open lesson
+                  </Link>
+                </div>
+                <p>{lesson.notes || "No lesson note."}</p>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+      {nextCursor && (
+        <button className="button-secondary full-width history-load-more" type="button" onClick={loadOlder} disabled={loading}>
+          {loading ? "Loading…" : "Load older lessons"}
+        </button>
+      )}
+      {error && <p className="history-load-error" role="alert">{error}</p>}
+    </>
+  );
 }

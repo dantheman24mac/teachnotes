@@ -9,13 +9,17 @@ import { formatZar } from "@/lib/domain";
 import { formatInWorkspaceTime } from "@/lib/timezone";
 import { StatusChip } from "@/components/status-chip";
 
-export default async function StudentPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+export default async function StudentPage({ params, searchParams }: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ history?: string }>;
+}) {
+  const [{ id }, { history }] = await Promise.all([params, searchParams]);
+  const notesOnly = history === "notes";
   const now = new Date().toISOString();
   const [student, future, historyPage, settings] = await Promise.all([
     getStudent(id, { includeArchived: true }),
     getUpcomingLessons(id, now),
-    getLessonHistoryPage({ studentId: id, before: now }),
+    getLessonHistoryPage({ studentId: id, before: now, notesOnly }),
     getBusinessSettings(),
   ]);
   if (!student) notFound();
@@ -32,7 +36,27 @@ export default async function StudentPage({ params }: { params: Promise<{ id: st
     <div className="two-column">
       <div className="content-stack">
         <section className="section-card"><div className="section-heading"><div><h2><CalendarDays /> Upcoming lessons</h2><p>{archived ? "Only preserved records are shown." : "The next scheduled sessions."}</p></div></div>{future.length ? <div className="compact-list">{future.map((lesson) => <Link href={`/lessons/${lesson.id}`} key={lesson.id}><div><strong>{formatInWorkspaceTime(lesson.startsAt, settings.timezone, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</strong><small>{lesson.durationMinutes} min · {formatZar(lesson.rateCents)}</small></div><StatusChip status={lesson.status} /></Link>)}</div> : <p className="empty-copy">No future lessons scheduled.</p>}</section>
-        <section className="section-card"><div className="section-heading"><div><h2><BookOpenText /> Previous lesson notes</h2><p>Most recent first.</p></div></div><StudentLessonHistory initialLessons={historyPage.lessons} initialNextCursor={historyPage.nextCursor} studentId={id} timezone={settings.timezone} /></section>
+        <section className="section-card">
+          <div className="section-heading">
+            <div><h2><BookOpenText /> Lesson history</h2><p>Open a lesson to update attendance or notes.</p></div>
+          </div>
+          <nav className="filter-tabs" aria-label="Lesson history">
+            <Link href={`/students/${id}`} scroll={false} className={!notesOnly ? "active" : ""} aria-current={!notesOnly ? "page" : undefined}>
+              All lessons
+            </Link>
+            <Link href={`/students/${id}?history=notes`} scroll={false} className={notesOnly ? "active" : ""} aria-current={notesOnly ? "page" : undefined}>
+              With notes
+            </Link>
+          </nav>
+          <StudentLessonHistory
+            key={`${id}-${notesOnly}`}
+            initialLessons={historyPage.lessons}
+            initialNextCursor={historyPage.nextCursor}
+            studentId={id}
+            timezone={settings.timezone}
+            notesOnly={notesOnly}
+          />
+        </section>
       </div>
       <aside className="section-card sticky-card">
         <div className="card-icon">{archived ? <Archive /> : <UserRound />}</div>
